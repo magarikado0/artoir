@@ -2,11 +2,23 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import ArtworkMedia from './ArtworkMedia'
 import FavoriteButton from './FavoriteButton'
+import ProcessLayerSlider from './ProcessLayerSlider'
+import GazeHeatmapOverlay from './GazeHeatmapOverlay'
+import AddToCurationModal from './AddToCurationModal'
 import { getArtworkHighResolutionUrl, getGalleryThumbnailUrl, getModalImageUrl, preloadImageUrl } from '../lib/imageUrl'
 import { profileExhibitionPath, profilePath } from '../lib/profileRoutes'
 import { useHorizontalSwipe } from '../lib/useHorizontalSwipe'
+import {
+  canCurateArtwork,
+  formatDimensionsCm,
+  getArtworkDimensionsCm,
+  normalizeProcessLayers,
+  normalizeWallBackdrop,
+  WALL_BACKDROP_LIST,
+  WALL_BACKDROPS,
+} from '../lib/artworkMeta'
+import { fetchArtworkAttentionGrid, recordArtworkAttentionBatch } from '../lib/attention'
 
-const SLOT_BG = '#F7F8F6'
 const DRAG_PX_PER_ITEM = 150
 const MAX_DRAG_SENSITIVITY = 0.34
 const FRICTION = 0.92
@@ -16,14 +28,12 @@ const DEFAULT_AR = 0.8
 const MIN_ZOOM = 1
 const MAX_ZOOM = 4
 const DOUBLE_TAP_MS = 280
-// フォーカス中心から前後何枚を DOM に置くか（それ以外は角度を保ったままアンマウント）
 const RENDER_WINDOW = 5
-// ホイール送り。トラックパッドの慣性スクロールは wheel イベントが途切れず連続発火し、
-// 1 イベント=1 枚送りだと速すぎる。イベント間隔が WHEEL_STREAM_GAP_MS 未満なら
-// 「連続ストリーム（慣性）」とみなし、WHEEL_STEP_COOLDOWN_MS の最短間隔でしか進めない。
-// マウスホイールは 1 ノッチごとに間隔が空くため判定から外れ、従来どおり 1 ノッチ=1 枚のまま。
 const WHEEL_STREAM_GAP_MS = 50
 const WHEEL_STEP_COOLDOWN_MS = 200
+const GAZE_MIN_ZOOM = 1.4
+const GAZE_DWELL_MS = 1500
+const TOOLBAR_IDLE_MS = 3800
 
 function fitCardToBox(ar, maxW, maxH) {
   const safeAr = ar > 0 ? ar : DEFAULT_AR
@@ -51,28 +61,15 @@ function ViewerNavIcon({ direction }) {
 }
 
 function DetailToggleIcon({ open }) {
-  const s = { stroke: 'currentColor', strokeWidth: 2, fill: 'none', strokeLinecap: 'round', strokeLinejoin: 'round' }
+  const s = { stroke: 'currentColor', strokeWidth: 1.8, fill: 'none', strokeLinecap: 'round', strokeLinejoin: 'round' }
   return (
     <svg width={18} height={18} viewBox="0 0 24 24" aria-hidden="true">
       <circle cx="12" cy="12" r="9" {...s} />
-      <path d="M12 10v6" {...s} />
-      <path d="M12 7.2v.1" {...s} />
-      <path
-        d="M16 14l-4 4-4-4"
-        {...s}
-        style={{ opacity: open ? 1 : 0, transition: 'opacity 140ms ease' }}
-      />
+      <path d="M12 10.5v5.5" {...s} />
+      <path d="M12 7.5v.1" {...s} />
+      {open && <path d="M15.5 13.5 12 17l-3.5-3.5" {...s} />}
     </svg>
   )
-}
-
-function composeArtworkMeta(artwork) {
-  const material = artwork?.material || artwork?.medium
-  const size = artwork?.size || artwork?.dimensions
-  const parts = []
-  if (material) parts.push(material)
-  if (size) parts.push(size)
-  return parts.join('　·　')
 }
 
 function padNum(n) {
@@ -83,10 +80,9 @@ function computeSize(detailOpen) {
   if (typeof window === 'undefined') return { maxW: 480, maxH: 520 }
   const w = window.innerWidth
   const h = window.innerHeight
-  const maxW = Math.max(240, Math.min(w - 48, 1100))
-  // 詳細パネル展開中も作品を主役に残す。下部情報はCSS側で横方向に圧縮する。
-  const factor = detailOpen ? 0.68 : 0.74
-  const maxH = Math.max(300, Math.min(h * factor, 820))
+  const maxW = Math.max(240, Math.min(w - 56, 1080))
+  const factor = detailOpen ? 0.62 : 0.72
+  const maxH = Math.max(280, Math.min(h * factor, 780))
   return { maxW, maxH }
 }
 
@@ -97,13 +93,11 @@ function norm180(deg) {
   return d
 }
 
-/** 角度差 a（deg）からカードの表示状態を求める。apply() とレンダー初期値で共有。 */
 function cardPresentation(a, th, windowed) {
   let op = 1
   if (a > 8) op = Math.max(0.12, 1 - ((a - 8) / 92) * 0.88)
   if (a > 105) op = 0
   if (windowed) {
-    // ウィンドウ端のカードはフェードアウトさせ、マウント/アンマウントのポップインを隠す
     const edge = RENDER_WINDOW * th
     if (a > edge - th) op *= Math.max(0, Math.min(1, (edge - a) / th))
   }
@@ -142,23 +136,27 @@ function distance(a, b) {
 }
 
 function center(a, b) {
-  return {
-    x: (a.x + b.x) / 2,
-    y: (a.y + b.y) / 2,
-  }
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
 }
 
 /**
- * 作品詳細ビューア。クリックした作品を中心に開き、周囲の作品をカルーセルで巡れる。
- * - initialArtwork: 開いたときに中央へ表示する作品
- * - onArtworkChange: フォーカスが確定した作品が変わったときに呼ばれる（履歴同期用）
- * - prefers-reduced-motion 時はシリンダー回転を使わないフラット表示になる
+ * 作品詳細ビューア（ArtworkViewerModal）。
+ * - 上部ツールバー（操作時以外は静かにフェードアウト）:
+ *   左: 戻る・作品番号 / 中央: 鑑賞・制作過程・視線の余韻 / 右: 壁色切替・実寸比較シルエット・私設展に追加・閉じる
+ * - 下部情報ドロワー（iボタンで展開）: タイトル・作家・制作年・技法・実寸cm・解説・釈文（折りたたみ可）
  */
-export default function ArtworkViewer({ artworks, initialArtwork = null, onArtworkChange, onClose, showCreators = true }) {
+export default function ArtworkViewer({
+  artworks,
+  initialArtwork = null,
+  onArtworkChange,
+  onClose,
+  showCreators = true,
+  backLabel = '展覧会へ戻る',
+  forceAllowAttention = false,
+}) {
   const items = useMemo(() => artworks.filter((a) => a.image_url), [artworks])
   const N = items.length
 
-  // 初期フォーカスはマウント時に一度だけ決める（以降のフォーカスはビューア内で管理）
   const [initialIndex] = useState(() => {
     if (!initialArtwork) return 0
     const idx = artworks
@@ -179,8 +177,17 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
   }, [])
 
   const [detailOpen, setDetailOpen] = useState(false)
+  const [transcriptionOpen, setTranscriptionOpen] = useState(false)
+  const [viewerMode, setViewerMode] = useState('view') // 'view' | 'process'
+  const [showAttention, setShowAttention] = useState(false)
+  const [attentionGrid, setAttentionGrid] = useState(null)
+  const [backdrop, setBackdrop] = useState(() => normalizeWallBackdrop(items[initialIndex]?.default_backdrop || 'washi'))
+  const [silhouette, setSilhouette] = useState('off') // 'off' | 'human' | 'postcard'
+  const [curationModalOpen, setCurationModalOpen] = useState(false)
+  const [toolbarVisible, setToolbarVisible] = useState(true)
   const [size, setSize] = useState(() => computeSize(false))
   const [aspects, setAspects] = useState({})
+
   useEffect(() => {
     const onResize = () => setSize(computeSize(detailOpen))
     onResize()
@@ -236,6 +243,10 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
   const panRef = useRef({ x: 0, y: 0 })
   const lastWheelTimeRef = useRef(0)
   const lastWheelStepRef = useRef(0)
+  const idleTimerRef = useRef(null)
+  const gazeBufferRef = useRef([])
+  const gazeArtworkIdRef = useRef(items[initialIndex]?.id || null)
+
   useEffect(() => {
     thetaRef.current = theta
     radiusRef.current = radius
@@ -250,7 +261,81 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
     focusedRef.current = focused
   }, [focused])
 
-  // フォーカス確定の通知（初期表示分は通知しない）
+  // ツールバーの自動フェードアウト（操作時に即表示）
+  const bumpToolbar = useCallback(() => {
+    setToolbarVisible(true)
+    if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current)
+    idleTimerRef.current = window.setTimeout(() => {
+      setToolbarVisible(false)
+    }, TOOLBAR_IDLE_MS)
+  }, [])
+
+  useEffect(() => {
+    bumpToolbar()
+    return () => { if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current) }
+  }, [bumpToolbar])
+
+  // 視線の余韻: 匿名バッチ送信（作品切替時またはアンマウント時に1回だけ送信）
+  const flushGazeBuffer = useCallback(() => {
+    const id = gazeArtworkIdRef.current
+    const points = gazeBufferRef.current
+    if (id && points.length > 0) {
+      gazeBufferRef.current = []
+      recordArtworkAttentionBatch(id, points)
+    }
+  }, [])
+
+  useEffect(() => () => {
+    flushGazeBuffer()
+  }, [flushGazeBuffer])
+
+  const current = items[focused] || items[0]
+  const currentId = current?.id
+
+  // 作品切替時に前回の視線バッファを送信し、モード・釈文・背景をリセット
+  useEffect(() => {
+    if (gazeArtworkIdRef.current && gazeArtworkIdRef.current !== currentId) {
+      flushGazeBuffer()
+    }
+    gazeArtworkIdRef.current = currentId || null
+    setViewerMode('view')
+    setShowAttention(false)
+    setAttentionGrid(null)
+    setTranscriptionOpen(false)
+    if (current?.default_backdrop) {
+      setBackdrop(normalizeWallBackdrop(current.default_backdrop))
+    }
+  }, [currentId, current?.default_backdrop, flushGazeBuffer])
+
+  // 視線の余韻: zoom >= 1.4 で 1.5秒以上静止したらビューポート中心をバッファに積む
+  const currentAr = aspects[currentId] ?? DEFAULT_AR
+  const currentBox = fitCardToBox(currentAr, size.maxW, size.maxH)
+
+  useEffect(() => {
+    if (!currentId || zoomView.zoom < GAZE_MIN_ZOOM || viewerMode !== 'view') return undefined
+    const timer = window.setTimeout(() => {
+      const boxW = Math.max(1, currentBox.w)
+      const boxH = Math.max(1, currentBox.h)
+      const nx = Math.max(0, Math.min(1, 0.5 - zoomView.x / (boxW * zoomView.zoom)))
+      const ny = Math.max(0, Math.min(1, 0.5 - zoomView.y / (boxH * zoomView.zoom)))
+      const weight = Math.min(3, 1 + (zoomView.zoom - GAZE_MIN_ZOOM) * 0.5)
+      if (gazeBufferRef.current.length < 48) {
+        gazeBufferRef.current.push({ nx, ny, weight })
+      }
+    }, GAZE_DWELL_MS)
+    return () => window.clearTimeout(timer)
+  }, [currentId, zoomView.zoom, zoomView.x, zoomView.y, currentBox.w, currentBox.h, viewerMode])
+
+  // 視線の余韻ON時に集計データをロード
+  useEffect(() => {
+    if (!showAttention || !currentId) return undefined
+    let cancelled = false
+    fetchArtworkAttentionGrid(currentId).then((grid) => {
+      if (!cancelled) setAttentionGrid(grid)
+    })
+    return () => { cancelled = true }
+  }, [showAttention, currentId])
+
   const onArtworkChangeRef = useRef(onArtworkChange)
   useEffect(() => {
     onArtworkChangeRef.current = onArtworkChange
@@ -296,7 +381,6 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
       node.style.zIndex = String(p.zIndex)
     }
     const f = ((Math.round(rot / th) % N) + N) % N
-    // レンダーウィンドウは回転中も追従させる（settle を待たない）
     if (f !== windowCenterRef.current) {
       windowCenterRef.current = f
       setWindowCenter(f)
@@ -316,8 +400,7 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
   })
 
   useEffect(() => {
-    if (reducedMotion) return undefined
-    // フラット表示から戻った場合に備えて回転位置をフォーカスに合わせ直す
+    if (reducedMotion || viewerMode === 'process') return undefined
     rotationRef.current = focusedRef.current * thetaRef.current
     targetRef.current = rotationRef.current
     const tick = () => {
@@ -343,7 +426,7 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
     }
     rafRef.current = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(rafRef.current)
-  }, [reducedMotion])
+  }, [reducedMotion, viewerMode])
 
   useEffect(() => {
     const prev = document.body.style.overflow
@@ -353,7 +436,8 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
 
   const goTo = useCallback((delta) => {
     if (N <= 1) return
-    if (reducedMotion) {
+    bumpToolbar()
+    if (reducedMotion || viewerMode === 'process') {
       const next = (((focusedRef.current + delta) % N) + N) % N
       focusedRef.current = next
       windowCenterRef.current = next
@@ -364,12 +448,13 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
     modeRef.current = 'idle'
     velRef.current = 0
     const th = thetaRef.current
-    const current = Math.round(rotationRef.current / th)
-    targetRef.current = (current + delta) * th
-  }, [N, reducedMotion])
+    const currentIdx = Math.round(rotationRef.current / th)
+    targetRef.current = (currentIdx + delta) * th
+  }, [N, reducedMotion, viewerMode, bumpToolbar])
 
   useEffect(() => {
     const handler = (e) => {
+      if (curationModalOpen) return
       if (e.key === 'Escape') {
         e.preventDefault()
         onClose?.()
@@ -383,7 +468,7 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
     }
     document.addEventListener('keydown', handler)
     return () => document.removeEventListener('keydown', handler)
-  }, [onClose, goTo])
+  }, [onClose, goTo, curationModalOpen])
 
   useEffect(() => {
     if (N === 0) return
@@ -396,9 +481,11 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
   }, [focused, items, N])
 
   const onPointerDown = useCallback((e) => {
+    bumpToolbar()
+    if (viewerMode === 'process' || curationModalOpen) return
     const card = e.target.closest?.('.ui-artwork-viewer-card')
     const isCard = Boolean(card)
-    const isControl = Boolean(e.target.closest?.('button, a')) && !isCard
+    const isControl = Boolean(e.target.closest?.('button, a, input, select')) && !isCard
     const inStage = Boolean(stageRef.current?.contains(e.target))
 
     if (isControl) return
@@ -431,9 +518,7 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
       return
     }
 
-    if (!inStage) return
-    if (N <= 1) return
-    if (reducedMotion) return
+    if (!inStage || N <= 1 || reducedMotion) return
     if (e.pointerType === 'mouse' && e.button !== 0) return
     draggingRef.current = true
     movedRef.current = false
@@ -444,9 +529,10 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
     lastTRef.current = performance.now()
     setDragging(true)
     try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* noop */ }
-  }, [N, reducedMotion])
+  }, [N, reducedMotion, viewerMode, curationModalOpen, bumpToolbar])
 
   const onPointerMove = useCallback((e) => {
+    if (e.pointerType === 'mouse') bumpToolbar()
     if (pointersRef.current.has(e.pointerId)) {
       pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     }
@@ -485,7 +571,7 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
     const v = (delta / dt) * 16
     const maxVel = maxFlingVelocity(th)
     velRef.current = Math.max(-maxVel, Math.min(maxVel, v))
-  }, [setZoomPan])
+  }, [setZoomPan, bumpToolbar])
 
   const endDrag = useCallback((e) => {
     if (e?.pointerId != null) pointersRef.current.delete(e.pointerId)
@@ -506,6 +592,7 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
   }, [])
 
   const onWheel = useCallback((e) => {
+    if (viewerMode === 'process' || curationModalOpen) return
     if (e.ctrlKey || zoomRef.current > MIN_ZOOM) {
       const nextZoom = zoomRef.current * Math.exp(-e.deltaY * 0.002)
       if (Math.abs(nextZoom - zoomRef.current) < 0.001) return
@@ -521,15 +608,13 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
     const now = performance.now()
     const sinceLastEvent = now - lastWheelTimeRef.current
     lastWheelTimeRef.current = now
-    // 連続ストリーム（トラックパッドの慣性）中は最短間隔を空けてしか進めない。
-    // 離散的なマウスホイール（イベント間隔が空く）は gap が大きいので、ここでは弾かれない。
     if (sinceLastEvent < WHEEL_STREAM_GAP_MS && now - lastWheelStepRef.current < WHEEL_STEP_COOLDOWN_MS) {
       return
     }
     lastWheelStepRef.current = now
 
     goTo(Math.sign(d))
-  }, [setZoomPan, goTo])
+  }, [setZoomPan, goTo, viewerMode, curationModalOpen])
 
   useEffect(() => {
     const el = overlayRef.current
@@ -554,19 +639,18 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
     velRef.current = 0
   }, [setZoomPan, reducedMotion])
 
-  // フラット表示（reduced-motion）では左右スワイプで前後の作品へ
   const swipePrev = useCallback(() => {
-    if (zoomRef.current > MIN_ZOOM) return
+    if (zoomRef.current > MIN_ZOOM || viewerMode === 'process') return
     goTo(-1)
-  }, [goTo])
+  }, [goTo, viewerMode])
   const swipeNext = useCallback(() => {
-    if (zoomRef.current > MIN_ZOOM) return
+    if (zoomRef.current > MIN_ZOOM || viewerMode === 'process') return
     goTo(1)
-  }, [goTo])
+  }, [goTo, viewerMode])
   useHorizontalSwipe(stageRef, {
     onPrev: swipePrev,
     onNext: swipeNext,
-    enabled: reducedMotion && N > 1,
+    enabled: reducedMotion && N > 1 && viewerMode === 'view',
   })
 
   const closeIfCurrentPath = useCallback((to) => {
@@ -576,10 +660,20 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
 
   if (N === 0) return null
 
-  const current = items[focused] || items[0]
+  const wallStyle = WALL_BACKDROPS[backdrop] || WALL_BACKDROPS.washi
+  const isDarkWall = wallStyle.dark
   const title = current.title?.trim() ?? ''
-  const description = current.description?.trim() ?? ''
-  const meta = composeArtworkMeta(current)
+  const description = current.description?.trim() ?? current.statement?.trim() ?? ''
+  const transcription = current.transcription?.trim() ?? ''
+  const year = current.year?.trim() ?? ''
+  const medium = (current.medium || current.material || '').trim()
+  const dimText = formatDimensionsCm(current)
+  const dimInfo = getArtworkDimensionsCm(current, currentAr)
+  const processLayers = normalizeProcessLayers(current)
+  const hasProcessLayers = processLayers.length > 0
+  const canShowAttention = Boolean(forceAllowAttention || current.show_public_attention)
+  const curatable = canCurateArtwork(current)
+
   const visibleCreators = showCreators
     ? (current.creators || []).filter((c) => c.profile?.display_name)
     : []
@@ -601,13 +695,24 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
   const ownerLabel = ownerOrg ? '団体ページ' : 'プロフィール'
   const hasExhibitionLink = Boolean(exhibitionHref)
   const hasOwnerLink = Boolean(ownerHref)
-  const hasDetailBody = Boolean(visibleCreators.length || description || meta || hasExhibitionLink || hasOwnerLink || current.id)
+
+  const metaParts = [year, medium, dimText].filter(Boolean)
+  const hasDetailBody = Boolean(
+    visibleCreators.length || description || transcription || metaParts.length || hasExhibitionLink || hasOwnerLink || current.id,
+  )
 
   const { maxW, maxH } = size
   const isZoomed = zoomView.zoom > MIN_ZOOM
 
-  const currentAr = aspects[current.id] ?? DEFAULT_AR
-  const currentBox = fitCardToBox(currentAr, maxW, maxH)
+  // 実寸比較シルエットの描画サイズ計算（作品の現在の表示px高さ ÷ 作品のcm高さ = px/cm）
+  const pxPerCmCurrent = currentBox.h / Math.max(1, dimInfo.heightCm)
+  const humanSilhouettePx = Math.max(44, Math.min(currentBox.h * 1.18, Math.round(170 * pxPerCmCurrent)))
+  const postcardW = Math.max(12, Math.min(currentBox.w * 0.9, Math.round(10 * pxPerCmCurrent)))
+  const postcardH = Math.max(18, Math.min(currentBox.h * 0.9, Math.round(14.8 * pxPerCmCurrent)))
+
+  const cycleSilhouette = () => {
+    setSilhouette((prev) => (prev === 'off' ? 'human' : prev === 'human' ? 'postcard' : 'off'))
+  }
 
   const renderCreators = (className) => (
     <div className={className}>
@@ -615,13 +720,11 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
         const creatorSlug = creator.profile?.slug
         const creatorName = creator.profile.display_name
         const key = creator.profile_id || creator.profile.id
-        if (!creatorSlug) {
-          return <span key={key}>@{creatorName}</span>
-        }
+        if (!creatorSlug) return <span key={key}>{creatorName}</span>
         const creatorHref = profilePath(creatorSlug)
         return (
           <Link key={key} to={creatorHref} onClick={() => closeIfCurrentPath(creatorHref)}>
-            @{creatorName}
+            {creatorName}
           </Link>
         )
       })}
@@ -635,39 +738,130 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
       aria-modal="true"
       aria-labelledby={title ? 'artwork-viewer-title' : undefined}
       aria-label={title ? undefined : '作品詳細'}
-      className="ui-artwork-viewer-overlay"
+      className={`ui-artwork-viewer-overlay artoir-viewer ${isDarkWall ? 'is-dark-wall' : ''}`}
+      style={{ backgroundColor: wallStyle.bg, color: wallStyle.ink }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
     >
-      <div className="ui-artwork-viewer-bar">
-        <div className="ui-artwork-viewer-eyebrow">作品</div>
-        {positionLabel && (
-          <div className="ui-artwork-viewer-position" aria-live="polite">
-            {positionLabel}
+      {/* 上部ツールバー（操作時以外は静かにフェード） */}
+      <div
+        className={`artoir-viewer-toolbar ${toolbarVisible || detailOpen || viewerMode === 'process' ? 'is-visible' : 'is-dimmed'}`}
+        onPointerDown={(e) => e.stopPropagation()}
+        onMouseEnter={bumpToolbar}
+      >
+        <div className="artoir-viewer-toolbar-left">
+          <button type="button" onClick={onClose} className="artoir-viewer-back-btn">
+            <span aria-hidden="true">←</span>
+            <span>{backLabel}</span>
+          </button>
+          {positionLabel && (
+            <span className="artoir-viewer-counter" aria-live="polite">{positionLabel}</span>
+          )}
+        </div>
+
+        <div className="artoir-viewer-toolbar-center">
+          {(hasProcessLayers || canShowAttention) && (
+            <div className="artoir-viewer-mode-pill" role="group" aria-label="鑑賞モード">
+              <button
+                type="button"
+                className={`artoir-viewer-pill-btn ${viewerMode === 'view' && !showAttention ? 'is-active' : ''}`}
+                onClick={() => { setViewerMode('view'); setShowAttention(false) }}
+              >
+                鑑賞
+              </button>
+              {hasProcessLayers && (
+                <button
+                  type="button"
+                  className={`artoir-viewer-pill-btn ${viewerMode === 'process' ? 'is-active' : ''}`}
+                  onClick={() => { setViewerMode('process'); setShowAttention(false) }}
+                >
+                  制作過程
+                </button>
+              )}
+              {canShowAttention && (
+                <button
+                  type="button"
+                  className={`artoir-viewer-pill-btn ${showAttention ? 'is-active' : ''}`}
+                  onClick={() => { setViewerMode('view'); setShowAttention((v) => !v) }}
+                >
+                  視線の余韻
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="artoir-viewer-toolbar-right">
+          {/* 壁色切替 */}
+          <div className="artoir-wall-swatches" role="group" aria-label="背景の壁色">
+            {WALL_BACKDROP_LIST.map((w) => (
+              <button
+                key={w.id}
+                type="button"
+                className={`artoir-wall-swatch ${backdrop === w.id ? 'is-active' : ''}`}
+                onClick={() => setBackdrop(w.id)}
+                title={`壁色: ${w.label}`}
+                aria-label={`壁色を${w.label}に変更`}
+                aria-pressed={backdrop === w.id}
+              >
+                <span style={{ background: w.bg }} />
+              </button>
+            ))}
           </div>
-        )}
-        <button
-          type="button"
-          onClick={onClose}
-          className="ui-artwork-viewer-close"
-          aria-label="作品詳細を閉じる"
-        >
-          ×
-        </button>
+
+          {/* 実寸比較シルエットトグル */}
+          <button
+            type="button"
+            className={`artoir-viewer-tool-btn ${silhouette !== 'off' ? 'is-active' : ''}`}
+            onClick={cycleSilhouette}
+            title="実寸比較シルエット切替（OFF / 170cm人影 / ハガキ）"
+          >
+            {silhouette === 'human' ? '170cm人影' : silhouette === 'postcard' ? 'ハガキ比' : '実寸比'}
+          </button>
+
+          {/* 私設展に追加 */}
+          {curatable && (
+            <button
+              type="button"
+              className="artoir-viewer-tool-btn"
+              onClick={() => setCurationModalOpen(true)}
+            >
+              私設展に追加
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="ui-artwork-viewer-close"
+            aria-label="作品詳細を閉じる"
+          >
+            ×
+          </button>
+        </div>
       </div>
 
+      {/* メイン鑑賞ステージ */}
       <div
         ref={stageRef}
         className={[
           'ui-artwork-viewer-stage',
           dragging && 'is-dragging',
           isZoomed && 'is-zoomed',
-          reducedMotion && 'is-flat',
+          (reducedMotion || viewerMode === 'process') && 'is-flat',
         ].filter(Boolean).join(' ')}
       >
-        {reducedMotion ? (
+        {viewerMode === 'process' && hasProcessLayers ? (
+          <ProcessLayerSlider
+            artwork={current}
+            layers={processLayers}
+            width={currentBox.w}
+            height={currentBox.h}
+            dark={isDarkWall}
+          />
+        ) : reducedMotion ? (
           <button
             key={current.id}
             type="button"
@@ -690,8 +884,14 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
                 loading="eager"
                 fit="contain"
                 fillHeight
-                background={SLOT_BG}
-                imageStyle={{ borderRadius: 6 }}
+                background="transparent"
+                imageStyle={{ borderRadius: 2 }}
+              />
+              <GazeHeatmapOverlay
+                grid={attentionGrid}
+                width={currentBox.w}
+                height={currentBox.h}
+                visible={showAttention}
               />
             </div>
           </button>
@@ -702,9 +902,7 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
             style={{ transform: `translateZ(${-radius}px) rotateY(${-rotationRef.current}deg)` }}
           >
             {items.map((artwork, i) => {
-              if (windowed && circularDistance(i, windowCenter, N) > RENDER_WINDOW) {
-                return null
-              }
+              if (windowed && circularDistance(i, windowCenter, N) > RENDER_WINDOW) return null
               const isFocused = i === focused
               const src = getModalImageUrl(artwork.image_url)
               const label = artwork.title?.trim() || `作品 ${i + 1}`
@@ -749,9 +947,17 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
                       loading={isFocused ? 'eager' : 'lazy'}
                       fit="contain"
                       fillHeight
-                      background={SLOT_BG}
-                      imageStyle={{ borderRadius: 6 }}
+                      background="transparent"
+                      imageStyle={{ borderRadius: 2 }}
                     />
+                    {isFocused && (
+                      <GazeHeatmapOverlay
+                        grid={attentionGrid}
+                        width={w}
+                        height={h}
+                        visible={showAttention}
+                      />
+                    )}
                   </div>
                 </button>
               )
@@ -759,7 +965,40 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
           </div>
         )}
 
-        {N > 1 && (
+        {/* 実寸比較シルエットオーバーレイ */}
+        {silhouette !== 'off' && viewerMode === 'view' && (
+          <div className="artoir-silhouette-overlay" aria-live="polite">
+            {silhouette === 'human' ? (
+              <div className="artoir-silhouette-figure" style={{ height: humanSilhouettePx }}>
+                <svg viewBox="0 0 64 170" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
+                  <circle cx="32" cy="14" r="11" />
+                  <path d="M18 33c0-5 6-8 14-8s14 3 14 8l4 42c0 4-3 6-6 6h-3l-2 82c0 4-3 7-7 7h-2c-3 0-5-2-6-6l-2-42-2 42c-1 4-3 6-6 6h-2c-4 0-7-3-7-7l-2-82h-3c-3 0-6-2-6-6l4-42Z" />
+                </svg>
+                <span className="artoir-silhouette-label">
+                  170cm{dimInfo.isEstimated ? '（仮寸法比）' : ` / 作品 ${dimInfo.heightCm}×${dimInfo.widthCm}cm`}
+                </span>
+              </div>
+            ) : (
+              <div className="artoir-silhouette-postcard-wrap">
+                <div className="artoir-silhouette-postcard" style={{ width: postcardW, height: postcardH }} />
+                <span className="artoir-silhouette-label">
+                  ハガキ 14.8×10cm{dimInfo.isEstimated ? '（仮寸法比）' : ` / 作品 ${dimInfo.heightCm}×${dimInfo.widthCm}cm`}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 視線の余韻の集計ステータス */}
+        {showAttention && viewerMode === 'view' && (
+          <div className="artoir-gaze-legend">
+            {attentionGrid?.totalSessions > 0
+              ? `視線の余韻（${attentionGrid.totalSessions}回の拡大鑑賞を匿名集計）`
+              : '視線の余韻データはまだありません（1.4倍以上に拡大して鑑賞すると匿名集計されます）'}
+          </div>
+        )}
+
+        {N > 1 && viewerMode === 'view' && (
           <>
             <button
               type="button"
@@ -783,10 +1022,13 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
         )}
       </div>
 
-      {/* 情報パネル。ドラッグ/ズームのジェスチャに巻き込まれないよう伝播を止める */}
+      {/* 下部情報ドロワー */}
       <div className="ui-artwork-viewer-caption" onPointerDown={(e) => e.stopPropagation()}>
         <div className="ui-artwork-viewer-caption-summary">
           {title && <h2 id="artwork-viewer-title" className="ui-artwork-viewer-title">{title}</h2>}
+          {dimText && !detailOpen && (
+            <span className="artoir-viewer-dim-inline">{dimText}</span>
+          )}
           {hasDetailBody && (
             <button
               type="button"
@@ -804,10 +1046,12 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
         {hasDetailBody && detailOpen && (
           <div id="artwork-viewer-detail" className="ui-artwork-viewer-detail">
             <div className="ui-artwork-viewer-info-row">
-              {(visibleCreators.length > 0 || meta) && (
+              {(visibleCreators.length > 0 || metaParts.length > 0) && (
                 <div className="ui-artwork-viewer-byline">
                   {visibleCreators.length > 0 && renderCreators('ui-artwork-viewer-creators')}
-                  {meta && <div className="ui-artwork-viewer-meta">{meta}</div>}
+                  {metaParts.length > 0 && (
+                    <div className="ui-artwork-viewer-meta">{metaParts.join('　·　')}</div>
+                  )}
                 </div>
               )}
               <div className="ui-artwork-viewer-detail-actions">
@@ -840,12 +1084,36 @@ export default function ArtworkViewer({ artworks, initialArtwork = null, onArtwo
                 />
               </div>
             </div>
+
             {description && (
               <p className="ui-artwork-viewer-description">{description}</p>
+            )}
+
+            {transcription && (
+              <div className="artoir-viewer-transcription">
+                <button
+                  type="button"
+                  className="artoir-viewer-transcription-toggle"
+                  aria-expanded={transcriptionOpen}
+                  onClick={() => setTranscriptionOpen((v) => !v)}
+                >
+                  <span>釈文・解説を{transcriptionOpen ? '閉じる' : '開く'}</span>
+                  <span aria-hidden="true">{transcriptionOpen ? '▲' : '▼'}</span>
+                </button>
+                {transcriptionOpen && (
+                  <p className="artoir-viewer-transcription-body">{transcription}</p>
+                )}
+              </div>
             )}
           </div>
         )}
       </div>
+
+      <AddToCurationModal
+        open={curationModalOpen}
+        artwork={current}
+        onClose={() => setCurationModalOpen(false)}
+      />
     </div>
   )
 }

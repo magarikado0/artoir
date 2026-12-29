@@ -1,13 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
-import Header, { Icon } from '../components/Header'
+import Header from '../components/Header'
 import BottomNav from '../components/BottomNav'
 import { T } from '../lib/tokens'
-import { useAuth } from '../lib/auth'
 import ExhibitionListCard from '../components/ExhibitionListCard'
-import { mapExhibitionListRow } from '../lib/exhibition'
+import { exhStatus, mapExhibitionListRow } from '../lib/exhibition'
 import { isProfileWorksExhibition } from '../lib/profileWorks'
+
+const FILTER_TABS = [
+  { key: 'all', label: 'すべて' },
+  { key: 'live', label: '開催中' },
+  { key: 'archived', label: 'アーカイブ' },
+]
 
 async function fetchExhibitionRows() {
   const { data, error } = await supabase
@@ -22,9 +26,7 @@ async function fetchExhibitionRows() {
 export default function AllExhibitionsPage() {
   const [rows, setRows] = useState([])
   const [loading, setLoading] = useState(true)
-  const [query, setQuery] = useState('')
-  const navigate = useNavigate()
-  const { session } = useAuth()
+  const [filter, setFilter] = useState('all')
 
   useEffect(() => {
     document.title = '展覧会一覧 | Artoir'
@@ -51,17 +53,26 @@ export default function AllExhibitionsPage() {
   }, [])
 
   const filteredRows = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return rows
-      .filter(({ exhibition, org, profile }) => {
-        if (!q) return true
-        return [exhibition.title, exhibition.location, org?.name, profile?.display_name].filter(Boolean).join(' ').toLowerCase().includes(q)
-      })
-  }, [rows, query])
+    if (filter === 'all') return rows
+    return rows.filter(({ exhibition }) => {
+      const status = exhStatus(exhibition)
+      if (filter === 'live') return status === 'live' || status === 'upcoming'
+      return status === 'ended'
+    })
+  }, [rows, filter])
 
-  if (loading) return (
-    <div className="ui-page-shell" />
-  )
+  const counts = useMemo(() => {
+    let live = 0
+    let archived = 0
+    for (const { exhibition } of rows) {
+      const s = exhStatus(exhibition)
+      if (s === 'live' || s === 'upcoming') live += 1
+      else archived += 1
+    }
+    return { all: rows.length, live, archived }
+  }, [rows])
+
+  if (loading) return <div className="ui-page-shell" />
 
   return (
     <div className="ui-page-shell">
@@ -69,19 +80,23 @@ export default function AllExhibitionsPage() {
       <main className="ui-app-main">
         <h1 className="ui-sr-only">展覧会一覧</h1>
 
-        <div className="ui-toolbar-grid">
-          <input className="ui-search-input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="展覧会を検索" />
-          <button
-            type="button"
-            onClick={() => navigate(session ? '/account' : '/login', session ? undefined : { state: { from: '/account' } })}
-            className="ui-pill-action ui-pill-action--accent"
-          >
-            <Icon name="plus" size={16} />
-            <span>展覧会を作成</span>
-          </button>
+        <div className="artoir-filter-bar" role="tablist" aria-label="会期フィルタ">
+          {FILTER_TABS.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              aria-selected={filter === tab.key}
+              className={`artoir-filter-tab ${filter === tab.key ? 'is-active' : ''}`}
+              onClick={() => setFilter(tab.key)}
+            >
+              <span>{tab.label}</span>
+              <span className="artoir-filter-count">{counts[tab.key]}</span>
+            </button>
+          ))}
         </div>
 
-        <div className="ui-exhibition-list-grid">
+        <div className="artoir-catalog-grid">
           {filteredRows.map((row) => (
             <ExhibitionListCard
               key={row.exhibition.id}
@@ -94,7 +109,9 @@ export default function AllExhibitionsPage() {
         </div>
 
         {filteredRows.length === 0 && (
-          <div className="ui-panel" style={{ textAlign: 'center', color: T.inkMuted, fontSize: 13 }}>展覧会がまだありません</div>
+          <div className="ui-panel" style={{ textAlign: 'center', color: T.inkMuted, fontSize: 13 }}>
+            {filter === 'live' ? '現在開催中の展覧会はありません' : '展覧会がまだありません'}
+          </div>
         )}
       </main>
       <BottomNav active="top" />

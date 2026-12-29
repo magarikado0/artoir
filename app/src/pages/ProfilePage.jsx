@@ -170,7 +170,7 @@ export default function ProfilePage() {
         {exhibitions.length > 0 && (
           <section style={{ marginBottom: 64 }}>
             <div className="ui-section-label">個人展覧会</div>
-            <div className="ui-exhibition-list-grid">
+            <div className="artoir-catalog-grid">
               {exhibitions.map((exhibition) => (
                 <ExhibitionListCard
                   key={exhibition.id}

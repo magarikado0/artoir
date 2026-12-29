@@ -27,6 +27,10 @@ const AccountSetup = lazy(() => import('./pages/AccountSetup'))
 const OrganizationCreatePage = lazy(() => import('./pages/OrganizationCreatePage'))
 const AccountSetupLinks = lazy(() => import('./pages/AccountSetupLinks'))
 const LandingPage = lazy(() => import('./components/landing/LandingPage'))
+const CollectionsListPage = lazy(() => import('./pages/CollectionsListPage'))
+const CollectionDetailPage = lazy(() => import('./pages/CollectionDetailPage'))
+const StudioCollectionEditPage = lazy(() => import('./pages/StudioCollectionEditPage'))
+const StudioLayoutSimulatorPage = lazy(() => import('./pages/StudioLayoutSimulatorPage'))
 
 function ScrollToTop() {
   const { pathname } = useLocation()
@@ -155,9 +159,15 @@ export default function App() {
             <Route path="/" element={<Navigate to="/exhibitions" replace />} />
             <Route path="/lp" element={<LandingPage />} />
             <Route path="/exhibitions" element={<AllExhibitionsPage />} />
+            <Route path="/collections" element={<CollectionsListPage />} />
+            <Route path="/collections/:collectionId" element={<CollectionDetailPage />} />
+            <Route path="/collections/:collectionId/3d" element={<CollectionDetailPage initial3D />} />
             <Route path="/orgs" element={<OrgsPage />} />
             <Route path="/creators" element={<CreatorsPage />} />
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/studio" element={<AccountPage />} />
+            <Route path="/studio/collections/:collectionId" element={<ProtectedRoute><StudioCollectionEditPage /></ProtectedRoute>} />
+            <Route path="/studio/exhibition/:exhibitionId/layout" element={<ProtectedRoute><StudioLayoutSimulatorPage /></ProtectedRoute>} />
             <Route path="/account" element={<AccountPage />} />
             <Route path="/collection" element={<ProtectedRoute><CollectionPage /></ProtectedRoute>} />
             <Route path="/account/setup" element={<AccountSetup />} />
@@ -167,7 +177,9 @@ export default function App() {
             <Route path="/profile/:profileSlug" element={<ProfilePage />} />
             <Route path="/@:profileSlug" element={<ProfilePage />} />
             <Route path="/profile/:profileSlug/exhibition/:exhibitionSlug" element={<ExhibitionPage />} />
+            <Route path="/profile/:profileSlug/exhibition/:exhibitionSlug/3d" element={<ExhibitionPage initial3D />} />
             <Route path="/@:profileSlug/exhibition/:exhibitionSlug" element={<ExhibitionPage />} />
+            <Route path="/@:profileSlug/exhibition/:exhibitionSlug/3d" element={<ExhibitionPage initial3D />} />
             <Route path="/profile/:profileSlug/dashboard" element={<ProtectedRoute><DashHome /></ProtectedRoute>} />
             <Route path="/@:profileSlug/dashboard" element={<ProtectedRoute><DashHome /></ProtectedRoute>} />
             <Route path="/profile/:profileSlug/dashboard/exhibitions/new" element={<ProtectedRoute><DashExhibitionEdit /></ProtectedRoute>} />
@@ -177,6 +189,7 @@ export default function App() {
             <Route path="/profile/:profileSlug/dashboard/exhibitions/:exhibitionId/artworks" element={<ProtectedRoute><DashArtworks /></ProtectedRoute>} />
             <Route path="/@:profileSlug/dashboard/exhibitions/:exhibitionId/artworks" element={<ProtectedRoute><DashArtworks /></ProtectedRoute>} />
             <Route path="/:orgSlug/exhibition/:exhibitionSlug" element={<ExhibitionPage />} />
+            <Route path="/:orgSlug/exhibition/:exhibitionSlug/3d" element={<ExhibitionPage initial3D />} />
             <Route path="/:orgSlug/admin" element={<ProtectedRoute><AdminPage /></ProtectedRoute>} />
             <Route path="/:orgSlug/dashboard" element={<ProtectedRoute><DashHome /></ProtectedRoute>} />
             <Route path="/:orgSlug/dashboard/settings" element={<ProtectedRoute><DashSettings /></ProtectedRoute>} />

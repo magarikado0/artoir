@@ -2,37 +2,39 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { T } from '../lib/tokens'
 import { useIsDesktop } from '../lib/useIsDesktop'
-import { useAccountDestination } from '../lib/useAccountDestination'
 import { Icon } from './Header'
 
 const ITEMS = [
   { key: 'top', label: '展覧会', icon: 'list', path: '/exhibitions' },
+  { key: 'collections', label: '私設展', icon: 'curations', path: '/collections' },
   { key: 'orgs', label: '団体', icon: 'org', path: '/orgs' },
   { key: 'creators', label: '作家', icon: 'users', path: '/creators' },
-  { key: 'account', label: 'アカウント', icon: 'user', path: '/account' },
-  // コレクションはログイン時のみ（PC ヘッダーと同様）。
-  { key: 'collection', label: 'コレクション', icon: 'bookmark', path: '/collection', authOnly: true },
+  { key: 'studio', label: 'Studio', icon: 'studio', path: '/studio' },
 ]
 
 export default function BottomNav({ active }) {
   const isDesktop = useIsDesktop()
   const navigate = useNavigate()
-  const accountPath = useAccountDestination()
   const { session } = useAuth()
 
   if (isDesktop) return null
 
-  const items = ITEMS.filter((it) => !it.authOnly || session)
-
   return (
     <nav className="ui-bottom-nav" aria-label="Primary">
-      {items.map((it) => {
-        const on = active === it.key
+      {ITEMS.map((it) => {
+        const on = active === it.key || (it.key === 'studio' && active === 'account')
+        const handleClick = () => {
+          if (it.key === 'studio' && !session) {
+            navigate('/login', { state: { from: '/studio' } })
+            return
+          }
+          navigate(it.path)
+        }
         return (
           <button
             key={it.key}
             type="button"
-            onClick={() => navigate(it.key === 'account' ? accountPath : it.path)}
+            onClick={handleClick}
             className={`ui-bottom-item ${on ? 'is-active' : ''}`}
             style={{ color: on ? T.ink : T.inkMuted }}
           >

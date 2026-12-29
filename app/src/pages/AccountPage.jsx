@@ -18,6 +18,8 @@ import { useIsDesktop } from '../lib/useIsDesktop'
 import { attachNormalizedCreators, normalizeProfile } from '../lib/profile'
 import { getGalleryThumbnailUrl } from '../lib/imageUrl'
 import { getArtworkUploadConfigError, isMissingImageDimensionColumnError, omitImageDimensionFields, uploadArtworkImage } from '../lib/artworkUpload'
+import { isExtendedColumnError, omitExtendedArtworkFields } from '../lib/artworkMeta'
+import { listUserCurations } from '../lib/curations'
 import { getExhibitionThumbnailUrl, getExhibitionVisibilityLabel, isPublicExhibition, mapExhibitionListRow } from '../lib/exhibition'
 import { deleteExhibition } from '../lib/deleteExhibition'
 import { profilePath } from '../lib/profileRoutes'
@@ -215,6 +217,7 @@ export default function AccountPage() {
   const [orgs, setOrgs] = useState([])
   const [exhibitions, setExhibitions] = useState([])
   const [artworks, setArtworks] = useState([])
+  const [curations, setCurations] = useState([])
   const [selectedArtwork, setSelectedArtwork] = useState(null)
   const [createFile, setCreateFile] = useState(null)
   const [editTarget, setEditTarget] = useState(null)
@@ -278,10 +281,13 @@ export default function AccountPage() {
         setLoadError(membershipError?.message || exhibitionsError?.message || '')
         setOrgs((membershipRows || []).map((row) => row.organizations).filter(Boolean))
         setExhibitions((exhibitionRows || []).map(mapExhibitionListRow))
+        listUserCurations(session.user.id).then((list) => {
+          if (!cancelled) setCurations(list)
+        }).catch(() => {})
         if (profileData?.id) {
           const { data: artworkRows, error: artworkError } = await supabase
             .from('artworks')
-            .select('id, title, description, image_url, file_name, file_size, order, artwork_creators(profile_id, display_order, profiles(id, slug, display_name))')
+            .select('*, artwork_creators(profile_id, display_order, profiles(id, slug, display_name))')
             .eq('profile_id', profileData.id)
             .order('order')
           if (cancelled) return
@@ -368,7 +374,7 @@ export default function AccountPage() {
     setEditError('')
   }
 
-  async function handleEditSave(imageBlob) {
+  async function handleEditSave(imageBlob, metaUpdates = {}) {
     if (!editTarget || !supabase) return
     setEditSaving(true)
     setEditError('')
@@ -383,11 +389,11 @@ export default function AccountPage() {
         imageUpdates = { image_url: uploaded.url, file_size: imageBlob.size, image_width: uploaded.width, image_height: uploaded.height }
       }
 
-      const updates = { title: editTitle.trim(), description: editDescription.trim() || null, ...imageUpdates }
+      const updates = { title: editTitle.trim(), description: editDescription.trim() || null, ...metaUpdates, ...imageUpdates }
       let { error } = await supabase.from('artworks').update(updates).eq('id', editTarget.id)
-      if (error && isMissingImageDimensionColumnError(error)) {
-        // 寸法カラム未適用の DB 向けフォールバック（docs/sql/add-artwork-image-dimensions.sql 適用後に削除可）。
-        ;({ error } = await supabase.from('artworks').update(omitImageDimensionFields(updates)).eq('id', editTarget.id))
+      if (error && (isMissingImageDimensionColumnError(error) || isExtendedColumnError(error))) {
+        const fallbackUpdates = omitExtendedArtworkFields(omitImageDimensionFields(updates))
+        ;({ error } = await supabase.from('artworks').update(fallbackUpdates).eq('id', editTarget.id))
       }
       if (error) throw error
 
@@ -540,6 +546,41 @@ export default function AccountPage() {
             </div>
           ) : (
             <p className="ui-panel" style={{ color: T.inkMuted, fontSize: 13 }}>個人展覧会がまだありません</p>
+          )}
+        </section>
+
+        <section className="ui-account-section">
+          <div className="ui-account-section-head">
+            <div className="ui-kicker">私設展（キュレーション）</div>
+            <Link to="/collections" className="ui-btn ui-btn--secondary" style={{ minHeight: 34, fontSize: 12 }}>
+              一覧を見る
+            </Link>
+          </div>
+          {curations.length > 0 ? (
+            <div className="artoir-studio-curation-list">
+              {curations.map((c) => (
+                <div key={c.id} className="artoir-studio-curation-row">
+                  <div>
+                    <div className="artoir-studio-curation-title">{c.title}</div>
+                    <div className="artoir-studio-curation-meta">
+                      {c.items.length} works · {c.isPublic ? '公開' : '非公開'}
+                    </div>
+                  </div>
+                  <div className="artoir-studio-curation-actions">
+                    <Link to={`/collections/${c.id}/3d`} className="ui-btn ui-btn--ghost" style={{ minHeight: 34, fontSize: 12 }}>
+                      3D空間
+                    </Link>
+                    <Link to={`/studio/collections/${c.id}`} className="ui-btn ui-btn--secondary" style={{ minHeight: 34, fontSize: 12 }}>
+                      編集
+                    </Link>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="ui-panel" style={{ color: T.inkMuted, fontSize: 13 }}>
+              私設展はまだありません。作品詳細ビューアの「私設展に追加」から作成できます。
+            </p>
           )}
         </section>
 

@@ -1,23 +1,58 @@
 @import "tailwindcss";
+@import "./styles/catalog.css";
 
 :root {
-  --paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.12 0 0 0 0 0.10 0 0 0 0 0.09 0 0 0 0.038 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  /* Surfaces（和紙・展示室ベース） */
+  --bg-canvas: #F5F2EB;        /* ページ全体背景（生成り和紙） */
+  --bg-surface: #FAF8F4;       /* カード・ドロワー面 */
+  --bg-elevated: #FFFFFF;      /* 入力欄・ポップオーバー */
+  --bg-gallery-dark: #161513;  /* 作品ビューア・ダーク展示モード */
+
+  /* Ink（墨色ヒエラルキー） */
+  --ink-primary: #1C1917;      /* タイトル・本文（WCAG AAA） */
+  --ink-secondary: #57534E;    /* 会期・団体名・キャプション */
+  --ink-muted: #8C857B;        /* 補助ラベル・プレースホルダー */
+
+  /* Accent（落款の朱色・極力絞って使う） */
+  --accent-vermilion: #B84A32;       /* Primary CTA・アクティブ下線 */
+  --accent-vermilion-hover: #9E3C26;
+  --accent-vermilion-soft: #F3E5E0;  /* 開催中バッジ背景など */
+
+  /* Borders & Hairlines */
+  --border-subtle: rgba(28, 25, 23, 0.08);
+  --border-strong: rgba(28, 25, 23, 0.18);
+
+  /* Status */
+  --status-live: #B84A32;
+  --status-archived: #78716C;
+
+  /* Typography */
+  --font-display: "Shippori Mincho", "Noto Serif JP", Georgia, serif;
+  --font-body: "Noto Sans JP", "Inter", -apple-system, sans-serif;
+  --font-meta: "Inter", "JetBrains Mono", ui-monospace, monospace;
+
+  /* Radii */
+  --radius-artwork: 2px;
+  --radius-control: 4px;
+  --radius-card: 6px;
+
+  --paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.12 0 0 0 0 0.10 0 0 0 0 0.09 0 0 0 0.032 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
 @theme {
-  --color-paper:      #F3EEE5;
-  --color-paper-alt:  #ECE5D9;
-  --color-card:       #FBF8F3;
-  --color-ink:        #1F1B17;
-  --color-ink-soft:   #4A413A;
-  --color-ink-muted:  #8A8178;
+  --color-paper:      #F5F2EB;
+  --color-paper-alt:  #ECE7DC;
+  --color-card:       #FAF8F4;
+  --color-ink:        #1C1917;
+  --color-ink-soft:   #57534E;
+  --color-ink-muted:  #8C857B;
   --color-line:       #2A241F;
-  --color-line-soft:  #E4DDD2;
-  --color-accent:     #BE553D;
+  --color-line-soft:  rgba(28, 25, 23, 0.08);
+  --color-accent:     #B84A32;
   --color-accent-ink: #7C2E22;
   --color-gold:       #B8923A;
   --font-serif:       "Shippori Mincho", "Noto Serif JP", Georgia, serif;
-  --font-sans:        "Noto Sans JP", -apple-system, sans-serif;
+  --font-sans:        "Noto Sans JP", "Inter", -apple-system, sans-serif;
 }
 
 * {
@@ -33,10 +68,10 @@ html {
 }
 
 body {
-  background-color: #F3EEE5;
+  background-color: var(--bg-canvas);
   background-image: var(--paper-grain);
-  color: #1F1B17;
-  font-family: 'Noto Sans JP', -apple-system, 'Hiragino Kaku Gothic ProN', 'Yu Gothic', sans-serif;
+  color: var(--ink-primary);
+  font-family: var(--font-body);
   font-feature-settings: "palt" 1;
   min-height: 100vh;
   overflow-x: hidden;
@@ -89,7 +124,7 @@ a {
 
 .ui-page-shell {
   min-height: 100svh;
-  background-color: #F3EEE5;
+  background-color: var(--bg-canvas);
   background-image: var(--paper-grain);
 }
 
@@ -984,15 +1019,15 @@ a {
 }
 
 .ui-btn {
-  min-height: 44px;
-  border-radius: 8px;
-  padding: 0 18px;
+  min-height: 40px;
+  border-radius: var(--radius-control);
+  padding: 0 16px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
   font-size: 13px;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.02em;
   cursor: pointer;
   text-decoration: none;
   border: 1px solid transparent;
@@ -1004,49 +1039,63 @@ a {
 }
 
 .ui-btn:disabled {
-  opacity: 0.5;
+  opacity: 0.48;
   cursor: default;
 }
 
 .ui-btn--primary {
-  background: #1F1B17;
-  border-color: #1F1B17;
-  color: #FBF8F3;
+  background: var(--accent-vermilion);
+  border-color: var(--accent-vermilion);
+  color: #FFFFFF;
 }
 
 .ui-btn--primary:hover:not(:disabled) {
-  background: #2A241F;
+  background: var(--accent-vermilion-hover);
+  border-color: var(--accent-vermilion-hover);
 }
 
 .ui-btn--accent {
-  background: #BE553D;
-  border-color: #BE553D;
-  color: #FBF8F3;
+  background: var(--accent-vermilion);
+  border-color: var(--accent-vermilion);
+  color: #FFFFFF;
 }
 
 .ui-btn--accent:hover:not(:disabled) {
-  background: #AC4A36;
+  background: var(--accent-vermilion-hover);
+  border-color: var(--accent-vermilion-hover);
+}
+
+.ui-btn--secondary {
+  background: transparent;
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.ui-btn--secondary:hover:not(:disabled) {
+  border-color: var(--ink-primary);
+  background: var(--border-subtle);
 }
 
 .ui-btn--ghost {
   background: transparent;
-  border-color: #E4DDD2;
-  color: #1F1B17;
+  border-color: transparent;
+  color: var(--ink-secondary);
 }
 
 .ui-btn--ghost:hover:not(:disabled) {
-  border-color: #1F1B17;
+  background: var(--border-subtle);
+  color: var(--ink-primary);
 }
 
 .ui-btn--danger {
   background: transparent;
-  border-color: #BE553D;
-  color: #BE553D;
+  border-color: var(--accent-vermilion);
+  color: var(--accent-vermilion);
 }
 
 .ui-btn--danger:hover:not(:disabled) {
-  background: #BE553D;
-  color: #FBF8F3;
+  background: var(--accent-vermilion);
+  color: #FFFFFF;
 }
 
 .ui-btn-row {
@@ -1244,9 +1293,9 @@ a {
 .ui-app-card,
 .ui-list-card,
 .ui-panel {
-  border: 1px solid #E4DDD2;
-  border-radius: 12px;
-  background: #FBF8F3;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--bg-surface);
 }
 
 .ui-panel {

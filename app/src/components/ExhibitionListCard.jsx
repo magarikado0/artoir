@@ -1,25 +1,9 @@
 import { Link } from 'react-router-dom'
 import { T, fmtDateRangeShort } from '../lib/tokens'
-import ArtworkMedia from './ArtworkMedia'
 import FavoriteButton from './FavoriteButton'
-import ExhibitionStatusBadge from './ExhibitionStatusBadge'
-import { getExhibitionThumbnailUrl } from '../lib/exhibition'
+import { exhStatus, getExhibitionThumbnailUrl } from '../lib/exhibition'
 import { getThumbnailUrl } from '../lib/imageUrl'
 import { profileExhibitionPath } from '../lib/profileRoutes'
-
-function LocationPin() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true" className="ui-exhibition-list-card-pin">
-      <path
-        d="M12 21s7-4.5 7-11a7 7 0 1 0-14 0c0 6.5 7 11 7 11Z"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.6"
-      />
-      <circle cx="12" cy="10" r="2.4" fill="currentColor" />
-    </svg>
-  )
-}
 
 function PlaceholderGlyph({ title }) {
   const initial = (title || '').trim().charAt(0) || '·'
@@ -28,8 +12,8 @@ function PlaceholderGlyph({ title }) {
       aria-hidden="true"
       style={{
         fontFamily: T.serif,
-        fontSize: 48,
-        color: '#B3AAA0',
+        fontSize: 44,
+        color: '#B5AEA3',
         lineHeight: 1,
       }}
     >
@@ -38,23 +22,21 @@ function PlaceholderGlyph({ title }) {
   )
 }
 
-export function ExhibitionCardMedia({ thumbnailUrl, title }) {
+export function ExhibitionCardMedia({ thumbnailUrl, title, fit = 'cover' }) {
   if (thumbnailUrl) {
     return (
-      <ArtworkMedia
-        src={getThumbnailUrl(thumbnailUrl, 480)}
+      <img
+        src={getThumbnailUrl(thumbnailUrl, 720)}
         alt=""
-        decorative
+        aria-hidden="true"
         loading="lazy"
-        fit="contain"
-        fillHeight
-        background={T.paperAlt}
-        className="ui-exhibition-list-card-thumb"
+        className="artoir-catalog-card-img"
+        style={{ objectFit: fit }}
       />
     )
   }
   return (
-    <div className="ui-exhibition-list-card-thumb is-placeholder">
+    <div className="artoir-catalog-card-placeholder">
       <PlaceholderGlyph title={title} />
     </div>
   )
@@ -62,52 +44,62 @@ export function ExhibitionCardMedia({ thumbnailUrl, title }) {
 
 export default function ExhibitionListCard({ exhibition: exh, org, profile, showOrgName = true, artworkCount }) {
   const thumbnailUrl = getExhibitionThumbnailUrl(exh)
-  const exhibitionHref = profile?.slug ? profileExhibitionPath(profile.slug, exh.slug) : `/${org?.slug || ''}/exhibition/${exh.slug}`
+  const exhibitionHref = profile?.slug
+    ? profileExhibitionPath(profile.slug, exh.slug)
+    : `/${org?.slug || ''}/exhibition/${exh.slug}`
   const ownerName = org?.name || profile?.display_name
+  const status = exhStatus(exh)
+  const isLive = status === 'live'
+  const periodText = fmtDateRangeShort(exh.start_date, exh.end_date)
+  const metaParts = [
+    showOrgName && ownerName ? ownerName : null,
+    periodText || null,
+    exh.location?.trim() || null,
+  ].filter(Boolean)
+
   return (
     <Link
       to={exhibitionHref}
       state={{ showExhibitionPageLoading: true }}
-      className="ui-list-card ui-exhibition-list-card"
+      className="artoir-catalog-card"
     >
-      <div className="ui-exhibition-list-card-media">
+      <div className="artoir-catalog-card-media">
         <ExhibitionCardMedia thumbnailUrl={thumbnailUrl} title={exh.title} />
+        {isLive && (
+          <span className="artoir-live-dot" title="開催中" aria-label="開催中" />
+        )}
       </div>
-      <div className="ui-exhibition-list-card-body">
-        {showOrgName && ownerName && (
-          <div className="ui-exhibition-list-card-meta">
-            <span className="ui-exhibition-list-card-tag">{ownerName}</span>
+
+      <div className="artoir-catalog-card-body">
+        <div className="artoir-catalog-card-title-row">
+          <h2 className="artoir-catalog-card-title">{exh.title}</h2>
+          <FavoriteButton
+            targetType="exhibition"
+            targetId={exh.id}
+            kind="bookmark"
+            appearance="icon"
+            stopPropagation
+            className="artoir-catalog-card-fav"
+          />
+        </div>
+
+        {metaParts.length > 0 && (
+          <div className="artoir-catalog-card-meta">
+            {metaParts.join(' · ')}
           </div>
         )}
-        <div className="ui-exhibition-list-card-content">
-          <div className="ui-exhibition-list-card-title">{exh.title}</div>
-          {exh.location?.trim() && (
-            <div className="ui-exhibition-list-card-location">
-              <LocationPin />
-              <span>{exh.location}</span>
-            </div>
+
+        <div className="artoir-catalog-card-foot">
+          <span className="artoir-catalog-card-status">
+            {status === 'live' ? '開催中' : status === 'upcoming' ? '開催予定' : 'アーカイブ'}
+          </span>
+          {artworkCount != null && (
+            <span className="artoir-catalog-card-works">{artworkCount} works</span>
           )}
         </div>
-        <div className="ui-exhibition-list-card-footer">
-          <span className="ui-exhibition-list-card-period">
-            <ExhibitionStatusBadge exhibition={exh} />
-            <span className="ui-exhibition-list-card-date">{fmtDateRangeShort(exh.start_date, exh.end_date)}</span>
-          </span>
-          <span className="ui-exhibition-list-card-count-row">
-            {artworkCount != null && (
-              <span className="ui-exhibition-list-card-count">{artworkCount} 作品</span>
-            )}
-            <FavoriteButton
-              targetType="exhibition"
-              targetId={exh.id}
-              kind="bookmark"
-              appearance="icon"
-              stopPropagation
-              className="ui-exhibition-list-card-count-fav"
-            />
-          </span>
-        </div>
       </div>
+
+      <div className="artoir-card-accent-line" aria-hidden="true" />
     </Link>
   )
 }

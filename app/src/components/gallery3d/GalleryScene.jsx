@@ -2,7 +2,8 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRe
 import { useFrame, useThree } from '@react-three/fiber'
 import { CanvasTexture, MathUtils, RepeatWrapping, SRGBColorSpace, Vector3 } from 'three'
 import ArtworkFrame from './ArtworkFrame'
-import { ROOM, DEFAULT_FOV, createGalleryLayout, createReelPath } from './layout'
+import { DEFAULT_FOV, createGalleryLayout, createReelPath } from './layout'
+import { normalizeSpaceTheme, SPACE_THEMES } from '../../lib/artworkMeta'
 
 const PITCH_LIMIT = MathUtils.degToRad(40)
 const LOOK_SENSITIVITY = 0.005
@@ -12,103 +13,102 @@ const MAX_FOV = 60
 const WHEEL_ZOOM_SENSITIVITY = 0.025
 const REEL_DEFAULT_FPS = 30
 const REEL_DEFAULT_BITRATE = 45_000_000
-const ROOM_EDGE_COLOR = '#d6d1c8'
-const ROOM_EDGE_SIZE = 0.018
+const ROOM_EDGE_SIZE = 0.016
 
-function makeWoodFloorTexture() {
+function makeFloorTexture(theme) {
   const canvas = document.createElement('canvas')
   canvas.width = 512
   canvas.height = 512
   const ctx = canvas.getContext('2d')
-  const plankWidth = 64
-  const plankColors = ['#b88963', '#bd8e68', '#b3825d', '#c0926c']
 
-  for (let plank = 0; plank < canvas.width / plankWidth; plank += 1) {
-    const x = plank * plankWidth
-    ctx.fillStyle = plankColors[plank % plankColors.length]
-    ctx.fillRect(x, 0, plankWidth, canvas.height)
-
-    for (let grain = 0; grain < 12; grain += 1) {
-      const grainX = x + 5 + ((grain * 19 + plank * 7) % (plankWidth - 10))
-      const drift = ((grain + plank) % 3) - 1
-      ctx.beginPath()
-      ctx.moveTo(grainX, 0)
-      ctx.bezierCurveTo(
-        grainX + drift * 2,
-        150,
-        grainX - drift * 3,
-        350,
-        grainX + drift,
-        canvas.height,
-      )
-      ctx.strokeStyle = `rgba(79, 50, 31, ${0.035 + (grain % 4) * 0.012})`
-      ctx.lineWidth = grain % 5 === 0 ? 1.4 : 0.7
-      ctx.stroke()
+  if (theme.id === 'washi') {
+    // 淡い檜の木目フロア
+    const plankWidth = 64
+    const plankColors = ['#D8C3A5', '#D2BC9D', '#DCC8AB', '#CFB898']
+    for (let plank = 0; plank < canvas.width / plankWidth; plank += 1) {
+      const x = plank * plankWidth
+      ctx.fillStyle = plankColors[plank % plankColors.length]
+      ctx.fillRect(x, 0, plankWidth, canvas.height)
+      for (let grain = 0; grain < 10; grain += 1) {
+        const grainX = x + 6 + ((grain * 17 + plank * 7) % (plankWidth - 12))
+        const drift = ((grain + plank) % 3) - 1
+        ctx.beginPath()
+        ctx.moveTo(grainX, 0)
+        ctx.bezierCurveTo(grainX + drift * 2, 160, grainX - drift * 2, 340, grainX + drift, canvas.height)
+        ctx.strokeStyle = `rgba(116, 86, 56, ${0.04 + (grain % 3) * 0.015})`
+        ctx.lineWidth = grain % 4 === 0 ? 1.2 : 0.7
+        ctx.stroke()
+      }
+      ctx.fillStyle = 'rgba(102, 76, 50, 0.16)'
+      ctx.fillRect(x, 0, 1.2, canvas.height)
     }
-
-    ctx.fillStyle = 'rgba(83, 54, 35, 0.28)'
-    ctx.fillRect(x, 0, 1.5, canvas.height)
-    ctx.fillStyle = 'rgba(255, 244, 226, 0.14)'
-    ctx.fillRect(x + 1.5, 0, 1, canvas.height)
+  } else {
+    // マットなモルタル / スレート床
+    ctx.fillStyle = theme.floorBase
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    for (let i = 0; i < 600; i += 1) {
+      const x = (i * 97) % canvas.width
+      const y = (i * 151) % canvas.height
+      const r = 12 + (i % 6) * 8
+      const grad = ctx.createRadialGradient(x, y, 0, x, y, r)
+      grad.addColorStop(0, theme.floorGrain)
+      grad.addColorStop(1, 'rgba(0,0,0,0)')
+      ctx.fillStyle = grad
+      ctx.fillRect(x - r, y - r, r * 2, r * 2)
+    }
+    ctx.strokeStyle = theme.id === 'dark_gallery' ? 'rgba(255,255,255,0.035)' : 'rgba(28,25,23,0.045)'
+    ctx.lineWidth = 1
+    ctx.strokeRect(0.5, 0.5, 255, 255)
+    ctx.strokeRect(256.5, 256.5, 255, 255)
   }
 
   const texture = new CanvasTexture(canvas)
   texture.colorSpace = SRGBColorSpace
   texture.wrapS = RepeatWrapping
   texture.wrapT = RepeatWrapping
-  texture.repeat.set(3, 2)
+  texture.repeat.set(4, 4)
   texture.anisotropy = 8
   texture.needsUpdate = true
   return texture
 }
 
-function makeWallTexture() {
+function makeWallTexture(theme) {
   const canvas = document.createElement('canvas')
   canvas.width = 384
   canvas.height = 384
   const ctx = canvas.getContext('2d')
-  const image = ctx.createImageData(canvas.width, canvas.height)
+  ctx.fillStyle = theme.wallColor
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
 
-  for (let y = 0; y < canvas.height; y += 1) {
-    for (let x = 0; x < canvas.width; x += 1) {
-      const index = (y * canvas.width + x) * 4
-      const noise = ((x * 13 + y * 17 + (x * y) % 19) % 7) - 3
-      image.data[index] = 250 + noise
-      image.data[index + 1] = 248 + noise
-      image.data[index + 2] = 243 + noise
-      image.data[index + 3] = 255
-    }
-  }
-  ctx.putImageData(image, 0, 0)
-
-  for (let patch = 0; patch < 56; patch += 1) {
+  const patchAlpha = theme.id === 'dark_gallery' ? 0.04 : 0.025
+  for (let patch = 0; patch < 64; patch += 1) {
     const x = (patch * 83) % canvas.width
     const y = (patch * 149) % canvas.height
-    const radius = 10 + (patch % 7) * 4
+    const radius = 14 + (patch % 7) * 5
     const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius)
     gradient.addColorStop(
       0,
       patch % 2
-        ? 'rgba(118, 109, 96, 0.026)'
-        : 'rgba(255, 255, 255, 0.14)',
+        ? `rgba(118, 109, 96, ${patchAlpha})`
+        : `rgba(255, 255, 255, ${theme.id === 'dark_gallery' ? 0.02 : 0.1})`,
     )
     gradient.addColorStop(1, 'rgba(255, 255, 255, 0)')
     ctx.fillStyle = gradient
     ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2)
   }
 
-  for (let fiber = 0; fiber < 180; fiber += 1) {
-    const x = (fiber * 73) % canvas.width
-    const y = (fiber * 137) % canvas.height
-    const length = 3 + (fiber % 9)
-    ctx.beginPath()
-    ctx.moveTo(x, y)
-    ctx.lineTo(x + length, y + ((fiber % 3) - 1))
-    ctx.strokeStyle = fiber % 2
-      ? 'rgba(126, 119, 108, 0.035)'
-      : 'rgba(255, 255, 255, 0.14)'
-    ctx.lineWidth = 0.7
-    ctx.stroke()
+  if (theme.id === 'washi') {
+    for (let fiber = 0; fiber < 160; fiber += 1) {
+      const x = (fiber * 73) % canvas.width
+      const y = (fiber * 137) % canvas.height
+      const length = 3 + (fiber % 9)
+      ctx.beginPath()
+      ctx.moveTo(x, y)
+      ctx.lineTo(x + length, y + ((fiber % 3) - 1))
+      ctx.strokeStyle = fiber % 2 ? 'rgba(126, 119, 108, 0.032)' : 'rgba(255, 255, 255, 0.12)'
+      ctx.lineWidth = 0.7
+      ctx.stroke()
+    }
   }
 
   const texture = new CanvasTexture(canvas)
@@ -153,8 +153,6 @@ function pickReelMimeType() {
   return ''
 }
 
-// createReelPath の waypoints から、補間しやすい形(Vector3 点列 + yaw/pitch 配列)を作る。
-// オープンパス(始点=終点=中央)なのでループの継ぎ足しはしない。
 function buildReelSpline(layout) {
   const reelPath = createReelPath(layout)
   return {
@@ -165,8 +163,6 @@ function buildReelSpline(layout) {
   }
 }
 
-// パス上の進行度 progress(0..1)からカメラ姿勢を state に書き込む。
-// 端点は複製(clamp)して端の接線を安定させる = 壁への突っ込み(オーバーシュート)を抑える。
 function sampleReelPose(spline, progress, state) {
   const { pts, yaws, pitches, n } = spline
   if (n < 2) {
@@ -202,109 +198,113 @@ function downloadBlob(blob, name) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-function RoomShell() {
-  const edgeX = ROOM.halfWidth - ROOM_EDGE_SIZE / 2
-  const edgeZ = ROOM.halfDepth - ROOM_EDGE_SIZE / 2
-  const floorTexture = useMemo(() => makeWoodFloorTexture(), [])
-  const wallTexture = useMemo(() => makeWallTexture(), [])
+function RoomShell({ room, theme }) {
+  const baseboardH = room.baseboardHeight || 0.08
+  const baseboardD = 0.022
+  const edgeX = room.halfWidth - ROOM_EDGE_SIZE / 2
+  const edgeZ = room.halfDepth - ROOM_EDGE_SIZE / 2
+  const floorTexture = useMemo(() => makeFloorTexture(theme), [theme])
+  const wallTexture = useMemo(() => makeWallTexture(theme), [theme])
   useEffect(() => () => floorTexture.dispose(), [floorTexture])
   useEffect(() => () => wallTexture.dispose(), [wallTexture])
 
+  const wallMatProps = {
+    map: wallTexture,
+    bumpMap: wallTexture,
+    bumpScale: theme.id === 'washi' ? 0.015 : 0.006,
+    color: '#ffffff',
+    emissive: theme.wallEmissive,
+    emissiveIntensity: theme.id === 'dark_gallery' ? 0.35 : 0.52,
+    roughness: 0.95,
+    metalness: 0,
+  }
+
   return (
     <group>
-      <mesh position={[0, -0.01, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[ROOM.width, ROOM.depth]} />
-        <meshStandardMaterial map={floorTexture} color="#ffffff" roughness={0.82} metalness={0} />
+      {/* 床面 */}
+      <mesh position={[0, 0, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[room.width, room.depth]} />
+        <meshStandardMaterial map={floorTexture} color="#ffffff" roughness={0.86} metalness={0} />
       </mesh>
-      <mesh position={[0, ROOM.height / 2, -ROOM.halfDepth]}>
-        <planeGeometry args={[ROOM.width, ROOM.height]} />
+
+      {/* 天井 */}
+      <mesh position={[0, room.height, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[room.width, room.depth]} />
         <meshStandardMaterial
-          map={wallTexture}
-          bumpMap={wallTexture}
-          bumpScale={0.018}
-          color="#ffffff"
-          emissive="#e8e2d7"
-          emissiveIntensity={0.58}
-          roughness={0.96}
-          metalness={0}
-        />
-      </mesh>
-      <mesh position={[ROOM.halfWidth, ROOM.height / 2, 0]} rotation={[0, -Math.PI / 2, 0]}>
-        <planeGeometry args={[ROOM.depth, ROOM.height]} />
-        <meshStandardMaterial
-          map={wallTexture}
-          bumpMap={wallTexture}
-          bumpScale={0.018}
-          color="#ffffff"
-          emissive="#e8e2d7"
-          emissiveIntensity={0.58}
-          roughness={0.96}
-          metalness={0}
-        />
-      </mesh>
-      <mesh position={[0, ROOM.height / 2, ROOM.halfDepth]} rotation={[0, Math.PI, 0]}>
-        <planeGeometry args={[ROOM.width, ROOM.height]} />
-        <meshStandardMaterial
-          map={wallTexture}
-          bumpMap={wallTexture}
-          bumpScale={0.018}
-          color="#ffffff"
-          emissive="#e8e2d7"
-          emissiveIntensity={0.58}
-          roughness={0.96}
-          metalness={0}
-        />
-      </mesh>
-      <mesh position={[-ROOM.halfWidth, ROOM.height / 2, 0]} rotation={[0, Math.PI / 2, 0]}>
-        <planeGeometry args={[ROOM.depth, ROOM.height]} />
-        <meshStandardMaterial
-          map={wallTexture}
-          bumpMap={wallTexture}
-          bumpScale={0.018}
-          color="#ffffff"
-          emissive="#e8e2d7"
-          emissiveIntensity={0.58}
-          roughness={0.96}
-          metalness={0}
+          color={theme.id === 'dark_gallery' ? '#181715' : '#EFECE6'}
+          roughness={0.98}
         />
       </mesh>
 
-      {/* 壁と床の境界 */}
-      <mesh position={[0, ROOM_EDGE_SIZE / 2, -edgeZ]}>
-        <boxGeometry args={[ROOM.width, ROOM_EDGE_SIZE, ROOM_EDGE_SIZE]} />
-        <meshBasicMaterial color={ROOM_EDGE_COLOR} />
+      {/* 4壁面 */}
+      <mesh position={[0, room.height / 2, -room.halfDepth]}>
+        <planeGeometry args={[room.width, room.height]} />
+        <meshStandardMaterial {...wallMatProps} />
       </mesh>
-      <mesh position={[0, ROOM_EDGE_SIZE / 2, edgeZ]}>
-        <boxGeometry args={[ROOM.width, ROOM_EDGE_SIZE, ROOM_EDGE_SIZE]} />
-        <meshBasicMaterial color={ROOM_EDGE_COLOR} />
+      <mesh position={[room.halfWidth, room.height / 2, 0]} rotation={[0, -Math.PI / 2, 0]}>
+        <planeGeometry args={[room.depth, room.height]} />
+        <meshStandardMaterial {...wallMatProps} />
       </mesh>
-      <mesh position={[-edgeX, ROOM_EDGE_SIZE / 2, 0]}>
-        <boxGeometry args={[ROOM_EDGE_SIZE, ROOM_EDGE_SIZE, ROOM.depth]} />
-        <meshBasicMaterial color={ROOM_EDGE_COLOR} />
+      <mesh position={[0, room.height / 2, room.halfDepth]} rotation={[0, Math.PI, 0]}>
+        <planeGeometry args={[room.width, room.height]} />
+        <meshStandardMaterial {...wallMatProps} />
       </mesh>
-      <mesh position={[edgeX, ROOM_EDGE_SIZE / 2, 0]}>
-        <boxGeometry args={[ROOM_EDGE_SIZE, ROOM_EDGE_SIZE, ROOM.depth]} />
-        <meshBasicMaterial color={ROOM_EDGE_COLOR} />
+      <mesh position={[-room.halfWidth, room.height / 2, 0]} rotation={[0, Math.PI / 2, 0]}>
+        <planeGeometry args={[room.depth, room.height]} />
+        <meshStandardMaterial {...wallMatProps} />
       </mesh>
 
-      {/* 壁同士の境界 */}
+      {/* 巾木（幅木：高さ 8cm）— 接地感と遠近法を明確化 */}
+      <mesh position={[0, baseboardH / 2, -room.halfDepth + baseboardD / 2]}>
+        <boxGeometry args={[room.width, baseboardH, baseboardD]} />
+        <meshStandardMaterial color={theme.baseboardColor} roughness={0.8} />
+      </mesh>
+      <mesh position={[0, baseboardH / 2, room.halfDepth - baseboardD / 2]}>
+        <boxGeometry args={[room.width, baseboardH, baseboardD]} />
+        <meshStandardMaterial color={theme.baseboardColor} roughness={0.8} />
+      </mesh>
+      <mesh position={[-room.halfWidth + baseboardD / 2, baseboardH / 2, 0]}>
+        <boxGeometry args={[baseboardD, baseboardH, room.depth]} />
+        <meshStandardMaterial color={theme.baseboardColor} roughness={0.8} />
+      </mesh>
+      <mesh position={[room.halfWidth - baseboardD / 2, baseboardH / 2, 0]}>
+        <boxGeometry args={[baseboardD, baseboardH, room.depth]} />
+        <meshStandardMaterial color={theme.baseboardColor} roughness={0.8} />
+      </mesh>
+
+      {/* 壁同士の入隅ライン */}
       {[
         [-edgeX, -edgeZ],
         [edgeX, -edgeZ],
         [-edgeX, edgeZ],
         [edgeX, edgeZ],
       ].map(([x, z]) => (
-        <mesh key={`${x}-${z}`} position={[x, ROOM.height / 2, z]}>
-          <boxGeometry args={[ROOM_EDGE_SIZE, ROOM.height, ROOM_EDGE_SIZE]} />
-          <meshBasicMaterial color={ROOM_EDGE_COLOR} />
+        <mesh key={`${x}-${z}`} position={[x, room.height / 2, z]}>
+          <boxGeometry args={[ROOM_EDGE_SIZE, room.height, ROOM_EDGE_SIZE]} />
+          <meshBasicMaterial color={theme.baseboardColor} />
         </mesh>
       ))}
     </group>
   )
 }
 
-const GalleryScene = forwardRef(function GalleryScene({ artworks, onOpenArtwork, onFailedCountChange, reelMode = false }, ref) {
+const _camDir = new Vector3()
+const _toFrame = new Vector3()
+const _framePos = new Vector3()
+
+const GalleryScene = forwardRef(function GalleryScene({
+  artworks,
+  spaceTheme = 'washi',
+  customWalls = null,
+  customPlacements = null,
+  onOpenArtwork,
+  onFailedCountChange,
+  onGazeArtworkChange,
+  onInteract,
+  reelMode = false,
+}, ref) {
   const { camera, gl, size } = useThree()
+  const theme = SPACE_THEMES[normalizeSpaceTheme(spaceTheme)] || SPACE_THEMES.washi
   const [imageSizeMap, setImageSizeMap] = useState({})
   const [failedIds, setFailedIds] = useState(() => new Set())
   const visibleArtworks = useMemo(
@@ -315,14 +315,17 @@ const GalleryScene = forwardRef(function GalleryScene({ artworks, onOpenArtwork,
   useEffect(() => {
     onFailedCountChange?.(failedIds.size)
   }, [failedIds, onFailedCountChange])
+
   const layout = useMemo(
     () => createGalleryLayout(visibleArtworks, imageSizeMap, {
       fov: DEFAULT_FOV,
-      // 縦長画面(スマホ)ほど横画角が狭く、横長作品が入りにくいので実アスペクトを渡す
       aspect: size.height > 0 ? size.width / size.height : undefined,
+      customWalls,
+      customPlacements,
     }),
-    [visibleArtworks, imageSizeMap, size.width, size.height],
+    [visibleArtworks, imageSizeMap, size.width, size.height, customWalls, customPlacements],
   )
+
   const [activeViewpointId, setActiveViewpointId] = useState(layout.initialViewpoint.id)
   const [, setIsTeleporting] = useState(false)
   const cameraStateRef = useRef({
@@ -342,6 +345,9 @@ const GalleryScene = forwardRef(function GalleryScene({ artworks, onOpenArtwork,
   const reelRef = useRef(null)
   const reelTextureReadyIdsRef = useRef(new Set())
   const ignoreNextClickRef = useRef(false)
+  const lastGazeIdRef = useRef(null)
+  const gazeFrameCounterRef = useRef(0)
+
   const renderedActiveViewpointId = layout.viewpoints.some((viewpoint) => viewpoint.id === activeViewpointId)
     ? activeViewpointId
     : layout.initialViewpoint.id
@@ -350,13 +356,11 @@ const GalleryScene = forwardRef(function GalleryScene({ artworks, onOpenArtwork,
   ) || layout.initialViewpoint
   const [activeViewX, activeViewY, activeViewZ] = activeViewpoint.position
   const activeViewPitch = activeViewpoint.pitch ?? 0
-  const highQualityArtworkIds = useMemo(
-    () => {
-      if (reelMode) return new Set(layout.frames.map((frame) => frame.id))
-      return new Set(activeViewpoint.artworkIds || [])
-    },
-    [activeViewpoint, layout.frames, reelMode],
-  )
+
+  const highQualityArtworkIds = useMemo(() => {
+    if (reelMode) return new Set(layout.frames.map((frame) => frame.id))
+    return new Set(activeViewpoint.artworkIds || [])
+  }, [activeViewpoint, layout.frames, reelMode])
 
   useEffect(() => {
     if (teleportRef.current) return
@@ -399,10 +403,11 @@ const GalleryScene = forwardRef(function GalleryScene({ artworks, onOpenArtwork,
 
   const teleportTo = useCallback((viewpoint) => {
     if (teleportRef.current) return
+    onInteract?.()
     const state = cameraStateRef.current
     teleportRef.current = {
       elapsed: 0,
-      duration: 0.9,
+      duration: 0.85,
       fromPosition: state.position.clone(),
       toPosition: new Vector3(...viewpoint.position),
       fromYaw: state.yaw,
@@ -412,10 +417,11 @@ const GalleryScene = forwardRef(function GalleryScene({ artworks, onOpenArtwork,
     }
     setIsTeleporting(true)
     setActiveViewpointId(viewpoint.id)
-  }, [])
+  }, [onInteract])
 
   const handleArtworkSelect = useCallback((artwork) => {
     if (teleportRef.current) return
+    onInteract?.()
     const artworkId = String(artwork.id)
     const targetViewpoint = layout.viewpoints.find(
       (viewpoint) => viewpoint.artworkIds?.includes(artworkId),
@@ -427,7 +433,7 @@ const GalleryScene = forwardRef(function GalleryScene({ artworks, onOpenArtwork,
     }
 
     onOpenArtwork?.(artwork)
-  }, [layout.viewpoints, onOpenArtwork, renderedActiveViewpointId, teleportTo])
+  }, [layout.viewpoints, onOpenArtwork, renderedActiveViewpointId, teleportTo, onInteract])
 
   const navigateBy = useCallback((offset) => {
     if (teleportRef.current || !layout.viewpoints.length) return
@@ -437,15 +443,11 @@ const GalleryScene = forwardRef(function GalleryScene({ artworks, onOpenArtwork,
     teleportTo(layout.viewpoints[nextIndex])
   }, [layout.viewpoints, renderedActiveViewpointId, teleportTo])
 
-  // リール撮影(リアルタイム録画): 周回パスに沿ってカメラを連続移動させつつ、
-  // WebGL キャンバスを captureStream + MediaRecorder でそのまま録画する。完了時に webm を自動DL。
-  // ※MediaRecorder が使える環境向け(通常の Chrome / 本番)。
   const waitForReelTextures = useCallback((timeoutMs = 8000) => new Promise((resolve) => {
     if (!reelMode) {
       resolve({ ready: true })
       return
     }
-
     const startedAt = Date.now()
     const check = () => {
       const frameIds = layout.frames.map((frame) => frame.id)
@@ -506,8 +508,6 @@ const GalleryScene = forwardRef(function GalleryScene({ artworks, onOpenArtwork,
     })
   }), [layout, gl, waitForReelTextures])
 
-  // リール撮影(決定論フレーム取得): 進行度 progress を外部から与えて1フレームずつ
-  // レンダリングさせ、driver 側で toDataURL → ffmpeg 連結する。MediaRecorder 非対応環境向け。
   const beginReelCapture = useCallback(() => {
     teleportRef.current = null
     const spline = buildReelSpline(layout)
@@ -538,6 +538,7 @@ const GalleryScene = forwardRef(function GalleryScene({ artworks, onOpenArtwork,
 
     const onPointerDown = (e) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return
+      onInteract?.()
 
       if (e.pointerType === 'touch') {
         touchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
@@ -602,9 +603,7 @@ const GalleryScene = forwardRef(function GalleryScene({ artworks, onOpenArtwork,
           pinchRef.current = null
           pointerRef.current = null
           ignoreNextClickRef.current = true
-          window.setTimeout(() => {
-            ignoreNextClickRef.current = false
-          }, 0)
+          window.setTimeout(() => { ignoreNextClickRef.current = false }, 0)
           return
         }
       }
@@ -613,15 +612,14 @@ const GalleryScene = forwardRef(function GalleryScene({ artworks, onOpenArtwork,
       if (!pointer || pointer.id !== e.pointerId) return
       if (pointer.moved) {
         ignoreNextClickRef.current = true
-        window.setTimeout(() => {
-          ignoreNextClickRef.current = false
-        }, 0)
+        window.setTimeout(() => { ignoreNextClickRef.current = false }, 0)
       }
       pointerRef.current = null
     }
 
     const onWheel = (e) => {
       e.preventDefault()
+      onInteract?.()
       const state = cameraStateRef.current
       const sensitivity = e.ctrlKey ? 0.12 : WHEEL_ZOOM_SENSITIVITY
       state.targetFov = MathUtils.clamp(
@@ -645,15 +643,13 @@ const GalleryScene = forwardRef(function GalleryScene({ artworks, onOpenArtwork,
       touchPointers.clear()
       pinchRef.current = null
     }
-  }, [gl])
+  }, [gl, onInteract])
 
   useFrame((_, delta) => {
     const state = cameraStateRef.current
     const reel = reelRef.current
     if (reel) {
       if (reel.mode === 'seek') {
-        // 外部から与えられた progress(0..1)をそのまま姿勢へ反映(時間で進めない)。
-        // Instagram のループ再生で継ぎ目が跳ねないよう、等速(線形)にする。
         sampleReelPose(reel.spline, reel.progress, state)
       } else {
         reel.elapsed += delta
@@ -675,6 +671,7 @@ const GalleryScene = forwardRef(function GalleryScene({ artworks, onOpenArtwork,
       camera.rotation.set(state.pitch, state.yaw, 0, 'YXZ')
       return
     }
+
     const teleport = teleportRef.current
     if (teleport) {
       teleport.elapsed += delta
@@ -704,18 +701,49 @@ const GalleryScene = forwardRef(function GalleryScene({ artworks, onOpenArtwork,
         / Math.tan(MathUtils.degToRad(state.fov * 0.5))
       camera.setFocalLength(focalLength)
     }
+
+    // 視線中央に最も近い作品を判定し、キャプションプレートへ通知（8フレームごとに間引き）
+    if (!reelMode && onGazeArtworkChange && layout.frames.length > 0) {
+      gazeFrameCounterRef.current += 1
+      if (gazeFrameCounterRef.current % 8 === 0) {
+        camera.getWorldDirection(_camDir)
+        let bestFrame = null
+        let bestScore = 0.72
+        for (const frame of layout.frames) {
+          _framePos.set(frame.position[0], frame.position[1], frame.position[2])
+          _toFrame.subVectors(_framePos, camera.position)
+          const dist = _toFrame.length()
+          if (dist < 0.2) continue
+          _toFrame.divideScalar(dist)
+          const dot = _camDir.dot(_toFrame)
+          // 正面一致度と近さでスコアリング
+          const score = dot - dist * 0.015
+          if (dot > 0.78 && score > bestScore) {
+            bestScore = score
+            bestFrame = frame
+          }
+        }
+        const nextId = bestFrame ? String(bestFrame.artwork.id) : null
+        if (nextId !== lastGazeIdRef.current) {
+          lastGazeIdRef.current = nextId
+          onGazeArtworkChange(bestFrame ? bestFrame.artwork : null)
+        }
+      }
+    }
   })
 
   return (
     <>
-      <color attach="background" args={['#f7f7f5']} />
-      <ambientLight intensity={0.9} />
-      <directionalLight position={[0, 4, 3]} intensity={0.72} />
-      <RoomShell />
+      <color attach="background" args={[theme.bgColor]} />
+      <ambientLight intensity={theme.ambientIntensity} />
+      <directionalLight position={[0, layout.room.height, 2]} intensity={theme.spotIntensity} color={theme.spotColor} />
+      <directionalLight position={[0, layout.room.height - 0.5, -2]} intensity={theme.spotIntensity * 0.55} color={theme.spotColor} />
+      <RoomShell room={layout.room} theme={theme} />
       {layout.frames.map((frame) => (
         <ArtworkFrame
           key={frame.id}
           frame={frame}
+          theme={theme}
           highQuality={highQualityArtworkIds.has(frame.id)}
           onOpenArtwork={handleArtworkSelect}
           onAspectLoaded={handleAspectLoaded}

@@ -13,6 +13,7 @@ import { T } from '../../lib/tokens'
 import { Icon } from '../../components/Header'
 import { getThumbnailUrl } from '../../lib/imageUrl'
 import { getArtworkUploadConfigError, isMissingImageDimensionColumnError, omitImageDimensionFields, uploadArtworkImage } from '../../lib/artworkUpload'
+import { isExtendedColumnError, omitExtendedArtworkFields } from '../../lib/artworkMeta'
 import { persistArtworkOrder, reorderArtworksById } from '../../lib/reorderArtworks'
 import { attachNormalizedCreators } from '../../lib/profile'
 import { legacyProfileSlugFromOwnerSlug, profilePath } from '../../lib/profileRoutes'
@@ -225,7 +226,7 @@ export default function DashArtworks() {
     handle.addEventListener('pointercancel', onPointerEnd)
   }
 
-  async function handleEditSave(imageBlob) {
+  async function handleEditSave(imageBlob, metaUpdates = {}) {
     if (!editTarget || !supabase) return
     setEditSaving(true)
     setEditError('')
@@ -241,11 +242,11 @@ export default function DashArtworks() {
         imageUpdates = { image_url: uploaded.url, file_size: imageBlob.size, image_width: uploaded.width, image_height: uploaded.height }
       }
 
-      const updates = { title: editTitle, description: editDesc, ...imageUpdates }
+      const updates = { title: editTitle, description: editDesc, ...metaUpdates, ...imageUpdates }
       let { error } = await supabase.from('artworks').update(updates).eq('id', editTarget.id)
-      if (error && isMissingImageDimensionColumnError(error)) {
-        // 寸法カラム未適用の DB 向けフォールバック（docs/sql/add-artwork-image-dimensions.sql 適用後に削除可）。
-        ;({ error } = await supabase.from('artworks').update(omitImageDimensionFields(updates)).eq('id', editTarget.id))
+      if (error && (isMissingImageDimensionColumnError(error) || isExtendedColumnError(error))) {
+        const fallbackUpdates = omitExtendedArtworkFields(omitImageDimensionFields(updates))
+        ;({ error } = await supabase.from('artworks').update(fallbackUpdates).eq('id', editTarget.id))
       }
       if (error) throw error
 
@@ -320,14 +321,24 @@ export default function DashArtworks() {
           </section>
           <div className="ui-artworks-header-actions">
             {exhibitionId && exhibitionId !== 'undefined' && (
-              <Link
-                to={`${dashboardBase}/dashboard/exhibitions/${exhibitionId}/edit`}
-                className="ui-inline-edit-action"
-                aria-label="展覧会情報を編集"
-              >
-                <Icon name="edit" size={15} />
-                <span>情報を編集</span>
-              </Link>
+              <>
+                <Link
+                  to={`/studio/exhibition/${exhibitionId}/layout`}
+                  className="ui-inline-edit-action"
+                  aria-label="搬入レイアウトを設計"
+                >
+                  <Icon name="layout" size={15} />
+                  <span>搬入レイアウト</span>
+                </Link>
+                <Link
+                  to={`${dashboardBase}/dashboard/exhibitions/${exhibitionId}/edit`}
+                  className="ui-inline-edit-action"
+                  aria-label="展覧会情報を編集"
+                >
+                  <Icon name="edit" size={15} />
+                  <span>情報を編集</span>
+                </Link>
+              </>
             )}
             <ImageUploader
               variant="button"
