@@ -1,72 +1,74 @@
 import { getOrientation, SIZE_PRESETS } from '../../lib/photoWall'
+import { getArtworkDimensionsCm } from '../../lib/artworkMeta'
 
 export const ROOM = {
   width: 12,
   depth: 12,
-  height: 4.6,
+  height: 4.2,
   halfWidth: 6,
   halfDepth: 6,
   eyeHeight: 1.5,
+  baseboardHeight: 0.08, // 巾木 8cm
 }
 
 export const WALL_ORDER = ['front', 'right', 'back', 'left']
 
-const WALL_SPAN = 10.5
-const WALL_MARGIN = 0.75
 const WALL_OFFSET = 0.02
-const VIEW_DISTANCE = 2.5
+const VIEW_DISTANCE = 2.4
 const DEFAULT_ASPECT = 0.8
-const FRAME_EXTRA = 0.36
-const BASE_GAP = 0.5
-const MIN_GAP = 0.25
+const FRAME_EXTRA = 0.06
+const BASE_GAP = 0.45
+const MIN_GAP = 0.22
 const SPAN_REFERENCE_SIZE = 800
 
-// 視点(カメラ)関連
-export const DEFAULT_FOV = 55            // Canvas の camera fov と一致させる(縦画角)
-const DEFAULT_VIEWPORT_ASPECT = 1.6      // 画面アスペクト未指定時の既定(幅/高さ)
-const VIEW_MARGIN = 0.35                 // 作品が画面端に張り付かないための余白(m)
-const MIN_VIEW_DISTANCE = 1.6            // これ以上は作品に近づかない
-const MAX_VIEW_DISTANCE = 8.0            // 部屋の奥行き内に収める上限
-const VIEW_DISTANCE_SCALE = 1.3          // 全視点の引き量(大きいほど後ろに下がる)
-// 縦長(狭い)画面では横画角が極端に狭くなり距離が暴走するので、距離計算用に丸める
+export const DEFAULT_FOV = 55
+const DEFAULT_VIEWPORT_ASPECT = 1.6
+const VIEW_MARGIN = 0.35
+const MIN_VIEW_DISTANCE = 1.2
+const MAX_VIEW_DISTANCE = 8.0
+const VIEW_DISTANCE_SCALE = 1.28
 const VIEW_ASPECT_MIN = 0.9
 const VIEW_ASPECT_MAX = 2.4
-// 配置・スケール関連
-const FLOOR_MARGIN = 0.35                // 額の下端と床の最小距離
-const CEIL_MARGIN = 0.3                  // 額の上端と天井の最小距離
-const HANG_CENTER_Y = 2.05               // 横長・小型作品が壁の下に寄りすぎないための標準中心高
-const VIEW_EYE_HEIGHT = 2.0              // 3D空間内の視点高。作品中心に近い高さから見る
-const MAX_UPSCALE = 1.25                 // 空いた壁を埋めるための拡大上限
+const FLOOR_MARGIN = 0.22
+const CEIL_MARGIN = 0.25
+const HANG_CENTER_Y = 1.5 // 鑑賞者の目線高さ 150cm
+const MAX_UPSCALE = 1.15
 
-const WALLS = {
-  front: {
-    normal: [0, 0, 1],
-    rotationY: 0,
-    yaw: 0,
-    toPosition: (u, y = ROOM.eyeHeight) => [u, y, -ROOM.halfDepth + WALL_OFFSET],
-    toViewPosition: (u, y = ROOM.eyeHeight, distance = VIEW_DISTANCE) => [u, y, -ROOM.halfDepth + distance],
-  },
-  right: {
-    normal: [-1, 0, 0],
-    rotationY: -Math.PI / 2,
-    yaw: -Math.PI / 2,
-    toPosition: (u, y = ROOM.eyeHeight) => [ROOM.halfWidth - WALL_OFFSET, y, u],
-    toViewPosition: (u, y = ROOM.eyeHeight, distance = VIEW_DISTANCE) => [ROOM.halfWidth - distance, y, u],
-  },
-  back: {
-    normal: [0, 0, -1],
-    rotationY: Math.PI,
-    yaw: Math.PI,
-    toPosition: (u, y = ROOM.eyeHeight) => [-u, y, ROOM.halfDepth - WALL_OFFSET],
-    toViewPosition: (u, y = ROOM.eyeHeight, distance = VIEW_DISTANCE) => [-u, y, ROOM.halfDepth - distance],
-  },
-  left: {
-    normal: [1, 0, 0],
-    rotationY: Math.PI / 2,
-    yaw: Math.PI / 2,
-    toPosition: (u, y = ROOM.eyeHeight) => [-ROOM.halfWidth + WALL_OFFSET, y, -u],
-    toViewPosition: (u, y = ROOM.eyeHeight, distance = VIEW_DISTANCE) => [-ROOM.halfWidth + distance, y, -u],
-  },
+function createWallDefs(room) {
+  return {
+    front: {
+      normal: [0, 0, 1],
+      rotationY: 0,
+      yaw: 0,
+      span: room.width - 1.2,
+      toPosition: (u, y = room.eyeHeight) => [u, y, -room.halfDepth + WALL_OFFSET],
+      toViewPosition: (u, y = room.eyeHeight, distance = VIEW_DISTANCE) => [u, y, -room.halfDepth + distance],
+    },
+    right: {
+      normal: [-1, 0, 0],
+      rotationY: -Math.PI / 2,
+      yaw: -Math.PI / 2,
+      span: room.depth - 1.2,
+      toPosition: (u, y = room.eyeHeight) => [room.halfWidth - WALL_OFFSET, y, u],
+      toViewPosition: (u, y = room.eyeHeight, distance = VIEW_DISTANCE) => [room.halfWidth - distance, y, u],
+    },
+    back: {
+      normal: [0, 0, -1],
+      rotationY: Math.PI,
+      yaw: Math.PI,
+      span: room.width - 1.2,
+      toPosition: (u, y = room.eyeHeight) => [-u, y, room.halfDepth - WALL_OFFSET],
+      toViewPosition: (u, y = room.eyeHeight, distance = VIEW_DISTANCE) => [-u, y, room.halfDepth - distance],
+    },
+    left: {
+      normal: [1, 0, 0],
+      rotationY: Math.PI / 2,
+      yaw: Math.PI / 2,
+      span: room.depth - 1.2,
+      toPosition: (u, y = room.eyeHeight) => [-room.halfWidth + WALL_OFFSET, y, -u],
+      toViewPosition: (u, y = room.eyeHeight, distance = VIEW_DISTANCE) => [-room.halfWidth + distance, y, -u],
+    },
+  }
 }
 
 function clamp(value, min, max) {
@@ -76,78 +78,64 @@ function clamp(value, min, max) {
 function imageSizeFor(artwork, imageSizeMap = {}) {
   const measured = imageSizeMap[artwork.id]
   if (measured?.width > 0 && measured?.height > 0) return measured
+  if (artwork?.image_width > 0 && artwork?.image_height > 0) {
+    return { width: artwork.image_width, height: artwork.image_height }
+  }
   return { width: SPAN_REFERENCE_SIZE * DEFAULT_ASPECT, height: SPAN_REFERENCE_SIZE }
 }
 
 function spanForImageSize(imageSize) {
-  const orientation = getOrientation({
-    id: '',
-    width: imageSize.width,
-    height: imageSize.height,
-  })
+  const orientation = getOrientation({ id: '', width: imageSize.width, height: imageSize.height })
   const [, large] = SIZE_PRESETS[orientation]
   return { ...large }
 }
 
-function frameSizeFor(aspect, span) {
-  const isOneByThree = span.spanX === 1 && span.spanY === 3
-  const isLarge = span.spanX === 3 || span.spanY === 3 || (span.spanX === 2 && span.spanY === 2)
-  // 縦長(spanY > spanX)は高さ上限を引き上げて、より縦長に見せる
-  const isTall = span.spanY > span.spanX
-  // 横長(spanX > spanY)は大きめに見せる
-  const isWide = span.spanX > span.spanY
-  // 正方形(spanX === spanY)は少し小さめに抑える
-  const isSquare = span.spanX === span.spanY
-  const maxOuterWidth = isSquare
-    ? (isLarge ? 2.25 : 1.55)
-    : isWide
-      ? (isLarge ? 4.0 : 2.75)
-      : (isLarge ? 2.7 : 1.85)
-  const maxOuterHeight = isSquare
-    ? (isLarge ? 2.25 : 1.55)
-    : isTall
-      ? (isLarge ? 2.9 : 2.3)
-      : isWide
-        ? (isLarge ? 2.9 : 2.0)
-        : (isLarge ? 2.7 : 1.95)
-  const minOuterWidth = isLarge ? 1.05 : 0.72
-  const maxImageWidth = maxOuterWidth - FRAME_EXTRA
-  const maxImageHeight = maxOuterHeight - FRAME_EXTRA
-  let imageWidth = maxImageWidth
-  let imageHeight = imageWidth / aspect
+function frameSizeForArtwork(artwork, aspect, span, hasAnyRegisteredDimensions) {
+  const dim = getArtworkDimensionsCm(artwork, aspect)
+  const depthM = clamp((dim.depthCm || 2.4) * 0.01, 0.015, 0.05)
 
-  if (imageHeight > maxImageHeight) {
-    imageHeight = maxImageHeight
+  // 実寸（width_cm / height_cm）が登録されているか、展示内に実寸登録作品が混在する場合は
+  // 1cm = 0.01m の実寸スケールを厳密に採用する（2m大作とハガキ大の対比を正確に再現）。
+  if (!dim.isEstimated || hasAnyRegisteredDimensions) {
+    const imageWidth = clamp(dim.widthCm * 0.01, 0.08, 4.5)
+    const imageHeight = clamp(dim.heightCm * 0.01, 0.08, 3.6)
+    const border = Math.min(FRAME_EXTRA, Math.min(imageWidth, imageHeight) * 0.14)
+    return {
+      imageWidth,
+      imageHeight,
+      outerWidth: imageWidth + border,
+      outerHeight: imageHeight + border,
+      depth: depthM,
+      spanX: span.spanX,
+      spanY: span.spanY,
+      isRealScale: !dim.isEstimated,
+    }
+  }
+
+  // 全作品が寸法未登録のときは従来の見やすいギャラリー比率
+  const isLarge = span.spanX === 3 || span.spanY === 3 || (span.spanX === 2 && span.spanY === 2)
+  const isWide = span.spanX > span.spanY
+  const isTall = span.spanY > span.spanX
+  const maxW = isWide ? (isLarge ? 2.4 : 1.7) : (isLarge ? 1.8 : 1.35)
+  const maxH = isTall ? (isLarge ? 2.1 : 1.6) : (isLarge ? 1.8 : 1.35)
+  let imageWidth = maxW
+  let imageHeight = imageWidth / aspect
+  if (imageHeight > maxH) {
+    imageHeight = maxH
     imageWidth = imageHeight * aspect
   }
-
-  if (isOneByThree) {
-    imageWidth *= 1.5
-    imageHeight *= 1.5
-  }
-
-  const outerWidth = clamp(
-    imageWidth + FRAME_EXTRA,
-    minOuterWidth,
-    isOneByThree ? maxOuterWidth * 1.5 : maxOuterWidth,
-  )
-  const outerHeight = imageHeight + FRAME_EXTRA
-  // 画像サイズは外形から逆算しない。極端な縦長で outerWidth が最小幅に
-  // クランプされたとき、逆算すると画像がアスペクト比を失って横に伸びる
   return {
-    imageWidth: Math.max(0.1, imageWidth),
-    imageHeight: Math.max(0.1, imageHeight),
-    outerWidth,
-    outerHeight,
+    imageWidth: Math.max(0.2, imageWidth),
+    imageHeight: Math.max(0.2, imageHeight),
+    outerWidth: imageWidth + FRAME_EXTRA,
+    outerHeight: imageHeight + FRAME_EXTRA,
+    depth: depthM,
     spanX: span.spanX,
     spanY: span.spanY,
-    isOneByThree,
-    sizeClass: isLarge ? 'large' : 'small',
+    isRealScale: false,
   }
 }
 
-// 作品数に応じて使う壁の枚数を決める。少数を4面に薄く散らして
-// 壁がすかすかになるのを避け、少ないときは前面から順に集約する。
 function wallCountForItems(count) {
   if (count <= 2) return 1
   if (count <= 4) return 2
@@ -169,34 +157,19 @@ function distributeToWalls(items) {
   })
 }
 
-function maxUpscaleForItemCount(count) {
-  if (count <= 2) return 1
-  if (count <= 4) return 1.08
-  if (count <= 8) return 1.18
-  return MAX_UPSCALE
-}
-
-function viewDistanceScaleForItemCount(count) {
-  if (count <= 2) return 1.08
-  if (count <= 4) return 1.16
-  return VIEW_DISTANCE_SCALE
-}
-
-function fitWallItems(rawItems, itemCount) {
+function fitWallItems(rawItems, wallSpan, roomHeight, preserveRealScale) {
   if (!rawItems.length) return { gap: BASE_GAP, scale: 1, items: [] }
 
   const totalWidth = rawItems.reduce((sum, item) => sum + item.outerWidth, 0)
   const baseGaps = BASE_GAP * Math.max(0, rawItems.length - 1)
   const minGaps = MIN_GAP * Math.max(0, rawItems.length - 1)
   const naturalWidth = totalWidth + baseGaps
-  const gap = naturalWidth <= WALL_SPAN ? BASE_GAP : MIN_GAP
-  const availableForFrames = Math.max(0.1, WALL_SPAN - (naturalWidth <= WALL_SPAN ? baseGaps : minGaps))
-  // 天井に額が突き抜けないよう、最も背の高い額を基準に拡大上限を作る
+  const gap = naturalWidth <= wallSpan ? BASE_GAP : MIN_GAP
+  const availableForFrames = Math.max(0.1, wallSpan - (naturalWidth <= wallSpan ? baseGaps : minGaps))
   const tallest = Math.max(...rawItems.map((item) => item.outerHeight))
-  const ceilingScale = (ROOM.height - FLOOR_MARGIN - CEIL_MARGIN) / tallest
-  // 収まらなければ縮小、余れば拡大して壁の空きを埋める。
-  // 少数作品では壁幅いっぱいに拡大すると、視点距離まで不自然に遠くなるため控えめにする。
-  const scale = Math.min(availableForFrames / totalWidth, maxUpscaleForItemCount(itemCount), ceilingScale)
+  const ceilingScale = (roomHeight - FLOOR_MARGIN - CEIL_MARGIN) / Math.max(0.1, tallest)
+  const upperScale = preserveRealScale ? 1 : MAX_UPSCALE
+  const scale = Math.min(availableForFrames / Math.max(0.1, totalWidth), upperScale, ceilingScale)
   const fittedWidth = totalWidth * scale + gap * Math.max(0, rawItems.length - 1)
   let cursor = -fittedWidth / 2
 
@@ -221,27 +194,23 @@ function fitWallItems(rawItems, itemCount) {
   return { gap, scale, items }
 }
 
-// 額「自身の大きさ」が画面に収まる距離を逆算する(額の中心を画面中央に見る前提)。
-// 目線高から天辺までを入れようとすると背の高い額で距離が暴走するので、そうしない。
-// 縦横の位置ズレはカメラのピッチ(見上げ/見下ろし)で吸収する。
-function viewDistanceForFrame(item, fov, aspect, itemCount) {
+function viewDistanceForFrame(item, fov, aspect, maxRoomDist) {
   const halfTan = Math.tan((fov * Math.PI) / 180 / 2)
   const effAspect = clamp(aspect, VIEW_ASPECT_MIN, VIEW_ASPECT_MAX)
   const distV = (item.outerHeight / 2 + VIEW_MARGIN) / halfTan
   const distH = (item.outerWidth / 2 + VIEW_MARGIN) / (halfTan * effAspect)
-  const distance = Math.max(distV, distH) * viewDistanceScaleForItemCount(itemCount)
-  return clamp(distance, MIN_VIEW_DISTANCE, MAX_VIEW_DISTANCE)
+  const distance = Math.max(distV, distH) * VIEW_DISTANCE_SCALE
+  return clamp(distance, MIN_VIEW_DISTANCE, Math.min(MAX_VIEW_DISTANCE, maxRoomDist))
 }
 
-function buildViewpoints(wall, wallItems, fov, aspect, itemCount) {
-  const wallDef = WALLS[wall]
+function buildViewpoints(wall, wallItems, wallDefs, room, fov, aspect) {
+  const wallDef = wallDefs[wall]
+  const maxRoomDist = (wall === 'front' || wall === 'back' ? room.depth : room.width) - 1.2
   return wallItems.map((item, index) => {
     const u = item.u
-    const distance = viewDistanceForFrame(item, fov, aspect, itemCount)
-    const viewY = Math.min(item.centerY - 0.06, VIEW_EYE_HEIGHT)
-    // カメラは作品中心に近い高さに立ち、額の中心を見上げる/見下ろす角度を向く。
-    // これで距離を伸ばさずに、額を画面中央に収められる。
-    const pitch = Math.atan2(item.centerY - viewY, distance)
+    const distance = viewDistanceForFrame(item, fov, aspect, Math.max(MIN_VIEW_DISTANCE, maxRoomDist))
+    const viewY = room.eyeHeight
+    const pitch = clamp(Math.atan2(item.centerY - viewY, distance), -0.35, 0.35)
     return {
       id: `${wall}-${index}`,
       wall,
@@ -254,51 +223,42 @@ function buildViewpoints(wall, wallItems, fov, aspect, itemCount) {
   })
 }
 
-// リール撮影用のカメラ経路(オープンパス。始点=終点=中央なので、ループ再生でも継ぎ目なし)。
-// 3フェーズ構成:
-//   1) 中央でその場一回転して部屋の全体像を見せる
-//   2) 壁沿いを時計回りに一周して作品を見ていく(角丸ループ。部屋の内側で完結=壁に突っ込まない)
-//   3) 中央へ戻る
-// 進行方向へ yaw を少し傾けた「斜めドリー」にして、作品が奥から迫って→通り過ぎる動きを作る。
 const REEL_DEFAULTS = {
-  distance: 2.7,   // 壁からのカメラ距離(小さいほど作品が大きく映る)
-  wallReach: 3.0,  // 各壁を u=±wallReach の範囲で舐める(部屋外へ出ない値にすること)
-  centerHeight: 1.6, // 中央パン時のカメラ高
-  wallHeight: 1.6,   // 壁鑑賞時のカメラ高
-  lookUp: 0.14,    // 作品中心を軽く見上げるピッチ
-  centerPitch: 0.03, // 中央パン時のピッチ(ほぼ水平)
-  lookAhead: 0.5,  // 進行方向へ傾ける角度(rad, 約29°)。斜めドリーの肝
+  distance: 2.7,
+  wallReach: 3.0,
+  centerHeight: 1.55,
+  wallHeight: 1.55,
+  lookUp: 0.08,
+  centerPitch: 0.02,
+  lookAhead: 0.5,
 }
 
 export function createReelPath(layout, options = {}) {
   const cfg = { ...REEL_DEFAULTS, ...options }
   const { distance, wallReach, centerHeight, wallHeight, lookUp, centerPitch, lookAhead } = cfg
   const HALF_TURN = Math.PI / 2
+  const room = layout?.room || ROOM
+  const wallDefs = createWallDefs(room)
   const wallsWithFrames = WALL_ORDER.filter((w) => layout?.walls?.[w]?.frames?.length)
   const center = [0, centerHeight, 0]
   const waypoints = []
+  const safeReachX = Math.min(wallReach, room.halfWidth - 1.5)
+  const safeReachZ = Math.min(wallReach, room.halfDepth - 1.5)
 
-  // --- フェーズ1: 中央でその場一回転(全体像) ---
-  // 同じ位置のまま yaw を 0 → -360° へ。時計回り。
   for (let k = 0; k <= 4; k += 1) {
     waypoints.push({ position: center, yaw: -k * HALF_TURN, pitch: centerPitch })
   }
 
-  // --- フェーズ2: 壁沿いを一周(作品鑑賞) ---
-  // 各壁 3点(-wallReach, 0, +wallReach)。yaw は壁ごとに時計回りへ -90°、
-  // さらに進行方向へ -lookAhead 傾ける。ループ1周目の続き(-360°)から続ける。
   wallsWithFrames.forEach((wall) => {
-    const wallDef = WALLS[wall]
-    // その壁の正対 yaw を、フェーズ1の -360° に連続する時計回り角度へ写像
+    const wallDef = wallDefs[wall]
+    const reach = wall === 'front' || wall === 'back' ? safeReachX : safeReachZ
     const wallBaseYaw = -2 * Math.PI - WALL_ORDER.indexOf(wall) * HALF_TURN
     const yaw = wallBaseYaw - lookAhead
-    ;[-wallReach, 0, wallReach].forEach((u) => {
+    ;[-reach, 0, reach].forEach((u) => {
       waypoints.push({ position: wallDef.toViewPosition(u, wallHeight, distance), yaw, pitch: lookUp })
     })
   })
 
-  // --- フェーズ3: 中央へ戻る ---
-  // 最後の壁 yaw から、正面(≡0)を向く 2π の倍数まで時計回りに回しきって中央へ。
   const lastYaw = waypoints[waypoints.length - 1].yaw
   const finalYaw = Math.floor(lastYaw / (2 * Math.PI)) * (2 * Math.PI)
   waypoints.push({ position: center, yaw: finalYaw, pitch: centerPitch })
@@ -306,11 +266,118 @@ export function createReelPath(layout, options = {}) {
   return { loop: true, waypoints }
 }
 
+/**
+ * Studio の搬入レイアウト（customWalls / customPlacements）が設定されている場合、
+ * その壁面寸法（cm）と作品配置座標（centerXCm, centerYCm）をそのまま 3D 空間（1cm = 0.01m）へ反映する。
+ */
+function createCustomLayout(items, imageSizeMap, customWalls, customPlacements, fov, aspect) {
+  const sortedWalls = customWalls.slice().sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+  const northW = (sortedWalls[0]?.widthCm || 700) * 0.01
+  const eastW = (sortedWalls[1]?.widthCm || sortedWalls[0]?.widthCm || 700) * 0.01
+  const southW = (sortedWalls[2]?.widthCm || sortedWalls[0]?.widthCm || 700) * 0.01
+  const westW = (sortedWalls[3]?.widthCm || sortedWalls[1]?.widthCm || 700) * 0.01
+  const maxHeightM = Math.max(2.6, ...sortedWalls.map((w) => (w.heightCm || 300) * 0.01))
+
+  const roomWidth = clamp(Math.max(northW, southW), 4.5, 18)
+  const roomDepth = clamp(Math.max(eastW, westW), 4.5, 18)
+  const room = {
+    width: roomWidth,
+    depth: roomDepth,
+    height: clamp(maxHeightM, 2.6, 5.5),
+    halfWidth: roomWidth / 2,
+    halfDepth: roomDepth / 2,
+    eyeHeight: ROOM.eyeHeight,
+    baseboardHeight: ROOM.baseboardHeight,
+  }
+
+  const wallDefs = createWallDefs(room)
+  const wallSlotById = new Map()
+  sortedWalls.forEach((w, idx) => {
+    const slot = WALL_ORDER[idx % WALL_ORDER.length]
+    wallSlotById.set(String(w.id), { slot, wall: w })
+  })
+
+  const artworkById = new Map(items.map((a) => [String(a.id), a]))
+  const framesBySlot = { front: [], right: [], back: [], left: [] }
+
+  for (const placement of customPlacements) {
+    const artwork = artworkById.get(String(placement.artworkId))
+    const wallEntry = wallSlotById.get(String(placement.wallId))
+    if (!artwork || !wallEntry) continue
+
+    const imageSize = imageSizeFor(artwork, imageSizeMap)
+    const ar = imageSize.width / imageSize.height
+    const dim = getArtworkDimensionsCm(artwork, ar)
+    const imageWidth = clamp(dim.widthCm * 0.01, 0.08, 4.5)
+    const imageHeight = clamp(dim.heightCm * 0.01, 0.08, room.height - 0.3)
+    const border = Math.min(FRAME_EXTRA, Math.min(imageWidth, imageHeight) * 0.14)
+    const outerWidth = imageWidth + border
+    const outerHeight = imageHeight + border
+    const depth = clamp((dim.depthCm || 2.4) * 0.01, 0.015, 0.05)
+
+    const wallWidthCm = wallEntry.wall.widthCm || 700
+    const u = ((Number(placement.centerXCm) || wallWidthCm / 2) - wallWidthCm / 2) * 0.01
+    const rawCenterY = (Number(placement.centerYCm) || 150) * 0.01
+    const minCenterY = outerHeight / 2 + 0.12
+    const maxCenterY = room.height - 0.15 - outerHeight / 2
+    const centerY = clamp(rawCenterY, minCenterY, Math.max(minCenterY, maxCenterY))
+    const wallDef = wallDefs[wallEntry.slot]
+
+    framesBySlot[wallEntry.slot].push({
+      id: String(artwork.id),
+      artwork,
+      wall: wallEntry.slot,
+      aspect: ar,
+      imageWidth,
+      imageHeight,
+      outerWidth,
+      outerHeight,
+      depth,
+      u,
+      centerY,
+      position: wallDef.toPosition(u, centerY),
+      rotation: [0, wallDef.rotationY, 0],
+      normal: wallDef.normal,
+      isRealScale: !dim.isEstimated,
+    })
+  }
+
+  const walls = {}
+  const frames = []
+  const viewpoints = []
+
+  WALL_ORDER.forEach((slot) => {
+    const slotFrames = framesBySlot[slot].sort((a, b) => a.u - b.u)
+    if (!slotFrames.length) return
+    walls[slot] = { wall: slot, frames: slotFrames }
+    frames.push(...slotFrames)
+    viewpoints.push(...buildViewpoints(slot, slotFrames, wallDefs, room, fov, aspect))
+  })
+
+  if (!frames.length) return null
+
+  return {
+    room,
+    walls,
+    frames,
+    viewpoints,
+    initialViewpoint: viewpoints[0],
+  }
+}
+
 export function createGalleryLayout(artworks = [], imageSizeMap = {}, options = {}) {
   const items = artworks.filter((artwork) => artwork?.image_url)
-  const itemCount = items.length
   const fov = options.fov ?? DEFAULT_FOV
   const aspect = options.aspect ?? DEFAULT_VIEWPORT_ASPECT
+
+  if (Array.isArray(options.customWalls) && options.customWalls.length > 0 && Array.isArray(options.customPlacements) && options.customPlacements.length > 0) {
+    const custom = createCustomLayout(items, imageSizeMap, options.customWalls, options.customPlacements, fov, aspect)
+    if (custom) return custom
+  }
+
+  const hasAnyRegisteredDimensions = items.some((a) => Number(a.width_cm) > 0 || Number(a.height_cm) > 0)
+  const room = { ...ROOM }
+  const wallDefs = createWallDefs(room)
   const walls = {}
   const frames = []
   const viewpoints = []
@@ -318,24 +385,22 @@ export function createGalleryLayout(artworks = [], imageSizeMap = {}, options = 
   distributeToWalls(items).forEach(({ wall, items: wallArtworks }) => {
     const rawItems = wallArtworks.map((artwork, wallIndex) => {
       const imageSize = imageSizeFor(artwork, imageSizeMap)
-      const aspect = imageSize.width / imageSize.height
+      const ar = imageSize.width / imageSize.height
       const span = spanForImageSize(imageSize)
       return {
         id: String(artwork.id),
         artwork,
         wall,
         wallIndex,
-        aspect,
-        ...frameSizeFor(aspect, span),
+        aspect: ar,
+        ...frameSizeForArtwork(artwork, ar, span, hasAnyRegisteredDimensions),
       }
     })
-    const fitted = fitWallItems(rawItems, itemCount)
-    const wallDef = WALLS[wall]
+    const wallDef = wallDefs[wall]
+    const fitted = fitWallItems(rawItems, wallDef.span, room.height, hasAnyRegisteredDimensions)
     const wallFrames = fitted.items.map((item) => {
-      // 額の中心は標準の掛け位置へ寄せ、背の高い額だけ床・天井の余白に合わせて調整する。
-      // 横長作品が目線高に固定されて壁の下側へ見える問題を避ける。
       const minCenterY = item.outerHeight / 2 + FLOOR_MARGIN
-      const maxCenterY = ROOM.height - CEIL_MARGIN - item.outerHeight / 2
+      const maxCenterY = room.height - CEIL_MARGIN - item.outerHeight / 2
       const centerY = clamp(HANG_CENTER_Y, minCenterY, Math.max(minCenterY, maxCenterY))
       return {
         ...item,
@@ -347,22 +412,21 @@ export function createGalleryLayout(artworks = [], imageSizeMap = {}, options = 
     })
     walls[wall] = {
       wall,
-      span: WALL_SPAN,
-      margin: WALL_MARGIN,
+      span: wallDef.span,
       gap: fitted.gap,
       scale: fitted.scale,
       frames: wallFrames,
     }
     frames.push(...wallFrames)
-    viewpoints.push(...buildViewpoints(wall, wallFrames, fov, aspect, itemCount))
+    viewpoints.push(...buildViewpoints(wall, wallFrames, wallDefs, room, fov, aspect))
   })
 
   const safeViewpoints = viewpoints.length
     ? viewpoints
-    : [{ id: 'center', wall: 'center', position: [0, ROOM.eyeHeight, 0], yaw: 0, pitch: 0, targetU: 0 }]
+    : [{ id: 'center', wall: 'center', position: [0, room.eyeHeight, 0], yaw: 0, pitch: 0, targetU: 0 }]
 
   return {
-    room: ROOM,
+    room,
     walls,
     frames,
     viewpoints: safeViewpoints,

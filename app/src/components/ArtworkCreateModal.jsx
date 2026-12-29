@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { getArtworkUploadConfigError, isMissingImageDimensionColumnError, omitImageDimensionFields, uploadArtworkImage } from '../lib/artworkUpload'
+import { isExtendedColumnError, omitExtendedArtworkFields } from '../lib/artworkMeta'
 import { T } from '../lib/tokens'
 import ArtworkImageAdjuster from './ArtworkImageAdjuster'
 
@@ -32,6 +33,10 @@ export default function ArtworkCreateModal({ open, file, exhibitionId, profileId
   const [step, setStep] = useState('crop')
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
+  const [heightCm, setHeightCm] = useState('')
+  const [widthCm, setWidthCm] = useState('')
+  const [medium, setMedium] = useState('')
+  const [year, setYear] = useState('')
   const [selectedCreatorIds, setSelectedCreatorIds] = useState([])
   const [saving, setSaving] = useState(false)
   const [progress, setProgress] = useState(null)
@@ -46,6 +51,10 @@ export default function ArtworkCreateModal({ open, file, exhibitionId, profileId
       setStep('crop')
       setTitle('')
       setDescription('')
+      setHeightCm('')
+      setWidthCm('')
+      setMedium('')
+      setYear('')
       setSelectedCreatorIds([])
       setSaving(false)
       setProgress(null)
@@ -96,6 +105,12 @@ export default function ArtworkCreateModal({ open, file, exhibitionId, profileId
       const uploadName = `${croppedName}-crop.${confirmedBlob.type === 'image/png' ? 'png' : 'jpg'}`
       const uploaded = await uploadArtworkImage(confirmedBlob, uploadName, setProgress)
 
+      const numOrNull = (val) => {
+        if (val === '' || val == null) return null
+        const n = Number(val)
+        return Number.isFinite(n) && n > 0 ? n : null
+      }
+
       const payload = {
         exhibition_id: exhibitionId || null,
         profile_id: profileId || null,
@@ -107,12 +122,16 @@ export default function ArtworkCreateModal({ open, file, exhibitionId, profileId
         file_size: confirmedBlob.size,
         image_width: uploaded.width,
         image_height: uploaded.height,
+        width_cm: numOrNull(widthCm),
+        height_cm: numOrNull(heightCm),
+        medium: medium.trim() || null,
+        year: year.trim() || null,
       }
 
       let { data: newWork, error: insertError } = await supabase.from('artworks').insert(payload).select().single()
-      if (insertError && isMissingImageDimensionColumnError(insertError)) {
-        // 寸法カラム未適用の DB 向けフォールバック（docs/sql/add-artwork-image-dimensions.sql 適用後に削除可）。
-        ;({ data: newWork, error: insertError } = await supabase.from('artworks').insert(omitImageDimensionFields(payload)).select().single())
+      if (insertError && (isMissingImageDimensionColumnError(insertError) || isExtendedColumnError(insertError))) {
+        const fallbackPayload = omitExtendedArtworkFields(omitImageDimensionFields(payload))
+        ;({ data: newWork, error: insertError } = await supabase.from('artworks').insert(fallbackPayload).select().single())
       }
       if (insertError) throw insertError
 
@@ -218,9 +237,30 @@ export default function ArtworkCreateModal({ open, file, exhibitionId, profileId
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     placeholder="説明文を入力"
-                    rows={4}
+                    rows={3}
                     style={{ fontFamily: T.sans }}
                   />
+                </div>
+
+                <div className="artoir-meta-grid-2">
+                  <label className="artoir-field">
+                    <span>高さ H (cm)</span>
+                    <input type="number" min="1" step="0.5" value={heightCm} onChange={(e) => setHeightCm(e.target.value)} placeholder="例: 135" />
+                  </label>
+                  <label className="artoir-field">
+                    <span>幅 W (cm)</span>
+                    <input type="number" min="1" step="0.5" value={widthCm} onChange={(e) => setWidthCm(e.target.value)} placeholder="例: 70" />
+                  </label>
+                </div>
+                <div className="artoir-meta-grid-2">
+                  <label className="artoir-field">
+                    <span>制作年</span>
+                    <input value={year} onChange={(e) => setYear(e.target.value)} placeholder="2026" />
+                  </label>
+                  <label className="artoir-field">
+                    <span>技法・素材</span>
+                    <input value={medium} onChange={(e) => setMedium(e.target.value)} placeholder="紙本墨書 等" />
+                  </label>
                 </div>
 
                 {showCreatorPicker && (

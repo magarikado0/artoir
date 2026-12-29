@@ -1,10 +1,9 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { useParams, Link, useLocation } from 'react-router-dom'
+import { useParams, Link, useLocation, useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
-import Header from '../components/Header'
+import Header, { Icon } from '../components/Header'
 import BottomNav from '../components/BottomNav'
 import ShareLinkButton from '../components/ShareLinkButton'
-import PublicManageLink from '../components/PublicManageLink'
 import FavoriteButton from '../components/FavoriteButton'
 import ArtworkViewer from '../components/ArtworkViewer'
 import ExhibitionArtworkGallery from '../components/ExhibitionArtworkGallery'
@@ -16,36 +15,28 @@ import LoadingFrames from '../components/LoadingFrames'
 import { useDelayedLoading } from '../lib/useDelayedLoading'
 import { T, fmtDateDot, fmtTime } from '../lib/tokens'
 import { attachNormalizedCreators } from '../lib/profile'
-import { legacyProfileSlugFromOwnerSlug, profilePath } from '../lib/profileRoutes'
+import { legacyProfileSlugFromOwnerSlug, profileExhibitionPath, profilePath } from '../lib/profileRoutes'
+import { getExhibitionLayoutConfig } from '../lib/artworkMeta'
 
 const Exhibition3DGalleryView = lazy(() => import('../components/Exhibition3DGalleryView'))
 
-function SummaryItem({ label, value, to }) {
-  if (!value) return null
-  return (
-    <div className="ui-exhibition-summary-item">
-      <div className="ui-exhibition-summary-label">{label}</div>
-      <div className="ui-exhibition-summary-value">
-        {to ? <Link to={to} className="ui-exhibition-summary-link">{value}</Link> : value}
-      </div>
-    </div>
-  )
-}
-
-export default function ExhibitionPage() {
+export default function ExhibitionPage({ initial3D = false }) {
   const { orgSlug: routeOrgSlug, profileSlug: routeProfileSlug, exhibitionSlug } = useParams()
   const location = useLocation()
+  const navigate = useNavigate()
   const profileSlug = routeProfileSlug || legacyProfileSlugFromOwnerSlug(routeOrgSlug)
   const orgSlug = profileSlug ? undefined : routeOrgSlug
   const [owner, setOwner] = useState(null)
   const [exhibition, setExhibition] = useState(null)
   const [artworks, setArtworks] = useState([])
-  const [viewMode, setViewMode] = useState('grid')
+  const [manual3D, setManual3D] = useState(false)
+  const [sortBy, setSortBy] = useState('order') // 'order' | 'creator'
   const [galleryLayout, setGalleryLayout] = useGalleryLayout()
   const [loading, setLoading] = useState(true)
   const gallery3dButtonRef = useRef(null)
   const isExhibitionListNavigation = Boolean(location.state?.showExhibitionPageLoading)
   const showLoader = useDelayedLoading(isExhibitionListNavigation && loading)
+  const is3D = Boolean(initial3D || manual3D)
 
   useEffect(() => {
     async function load() {
@@ -89,22 +80,56 @@ export default function ExhibitionPage() {
     load()
   }, [orgSlug, profileSlug, exhibitionSlug])
 
+  useEffect(() => {
+    if (exhibition?.title) {
+      document.title = `${exhibition.title} | Artoir`
+    }
+    return () => { document.title = 'Artoir' }
+  }, [exhibition?.title])
+
+  const sortedArtworks = useMemo(() => {
+    if (sortBy !== 'creator') return artworks
+    return artworks.slice().sort((a, b) => {
+      const nameA = a.creators?.[0]?.profile?.display_name || '\uFFFF'
+      const nameB = b.creators?.[0]?.profile?.display_name || '\uFFFF'
+      const cmp = nameA.localeCompare(nameB, 'ja')
+      if (cmp !== 0) return cmp
+      return (a.order ?? 0) - (b.order ?? 0)
+    })
+  }, [artworks, sortBy])
+
   const viewableArtworks = useMemo(
-    () => artworks.filter((item) => item.image_url),
-    [artworks],
+    () => sortedArtworks.filter((item) => item.image_url),
+    [sortedArtworks],
   )
+
+  const layoutConfig = useMemo(() => getExhibitionLayoutConfig(exhibition), [exhibition])
 
   const { selectedArtwork, openArtwork, selectArtwork, closeArtwork } = useArtworkViewerHistory(viewableArtworks)
 
+  const baseExhibitionPath = profileSlug
+    ? profileExhibitionPath(profileSlug, exhibitionSlug)
+    : `/${orgSlug}/exhibition/${exhibitionSlug}`
+
+  function open3DGallery() {
+    setManual3D(true)
+    if (!location.pathname.endsWith('/3d')) {
+      navigate(`${baseExhibitionPath}/3d`, { replace: false })
+    }
+  }
+
   function close3DGallery() {
-    setViewMode('grid')
+    setManual3D(false)
+    if (location.pathname.endsWith('/3d')) {
+      navigate(baseExhibitionPath, { replace: true })
+    }
     window.requestAnimationFrame(() => gallery3dButtonRef.current?.focus())
   }
 
-  // ?reel=1 のときは作品が揃い次第、自動で3Dビューを開く(リール撮影の自動化用)
+  // ?reel=1 のときは作品が揃い次第、自動で3Dビューを開く
   useEffect(() => {
     const reelMode = new URLSearchParams(window.location.search).get('reel') === '1'
-    if (reelMode && viewableArtworks.length > 0) setViewMode('3d')
+    if (reelMode && viewableArtworks.length > 0) setManual3D(true)
   }, [viewableArtworks.length])
 
   if (showLoader) return (
@@ -120,86 +145,112 @@ export default function ExhibitionPage() {
   )
 
   const ownerBase = profileSlug ? profilePath(profileSlug) : `/${orgSlug}`
-  const dashboardBase = ownerBase
-  const exhibitionManagePath = exhibition?.id
-    ? `${dashboardBase}/dashboard/exhibitions/${exhibition.id}/artworks`
-    : `${dashboardBase}/dashboard`
-  const hostLabel = profileSlug ? '作家' : '主催団体'
+  const ownerName = owner?.display_name || owner?.name || ''
   const dateText = exhibition.start_date
-    ? `${fmtDateDot(exhibition.start_date)}${exhibition.start_time ? ` ${fmtTime(exhibition.start_time)}` : ''} - ${fmtDateDot(exhibition.end_date)}${exhibition.end_time ? ` ${fmtTime(exhibition.end_time)}` : ''}`
+    ? `${fmtDateDot(exhibition.start_date)}${exhibition.start_time ? ` ${fmtTime(exhibition.start_time)}` : ''} — ${fmtDateDot(exhibition.end_date)}${exhibition.end_time ? ` ${fmtTime(exhibition.end_time)}` : ''}`
     : ''
 
   return (
     <div className="ui-page-shell">
       <Header activeTab="top" />
       <main className="ui-app-main">
-        <section>
-          <div className="ui-exhibition-summary-card">
+        <section className="artoir-exh-header">
+          <div className="artoir-exh-header-left">
             <ExhibitionStatusBadge exhibition={exhibition} className="ui-exhibition-status-eyebrow" />
-            <div className="ui-exhibition-title-row">
-              <h1 className="ui-screen-title">{exhibition.title}</h1>
+            <h1 className="artoir-exh-title">{exhibition.title}</h1>
+
+            <div className="artoir-exh-meta-line">
+              {dateText && <span className="artoir-meta-mono">{dateText}</span>}
+              {ownerName && (
+                <>
+                  {dateText && <span aria-hidden="true">·</span>}
+                  <Link to={ownerBase} className="artoir-exh-owner-link">{ownerName}</Link>
+                </>
+              )}
+              {exhibition.location && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{exhibition.location}</span>
+                </>
+              )}
+              <span aria-hidden="true">·</span>
+              <span className="artoir-meta-mono">{artworks.length} works</span>
+            </div>
+
+            {exhibition.description && (
+              <p className="artoir-exh-statement">{exhibition.description}</p>
+            )}
+          </div>
+
+          <div className="artoir-exh-header-actions">
+            {viewableArtworks.length > 0 && (
+              <button
+                ref={gallery3dButtonRef}
+                type="button"
+                className="ui-btn ui-btn--primary artoir-exh-3d-cta"
+                onClick={open3DGallery}
+              >
+                <Icon name="cube" size={16} />
+                <span>3D空間で巡る</span>
+              </button>
+            )}
+            <div className="artoir-exh-ghost-actions">
+              <ShareLinkButton className="ui-btn ui-btn--ghost artoir-ghost-compact" />
               <FavoriteButton
                 targetType="exhibition"
                 targetId={exhibition.id}
                 kind="bookmark"
                 appearance="icon"
-                className="ui-exhibition-title-fav"
+                className="artoir-ghost-icon-btn"
               />
-            </div>
-            {exhibition.description && <p className="ui-screen-subtitle">{exhibition.description}</p>}
-            <div className="ui-public-action-row">
-              <ShareLinkButton />
-              <PublicManageLink
-                ownerType={profileSlug ? 'profile' : 'organization'}
-                ownerId={owner?.id}
-                to={exhibitionManagePath}
-                label="展覧会を管理"
-              />
-            </div>
-            <div className="ui-exhibition-summary-grid">
-              <SummaryItem label="会期" value={dateText} />
-              <SummaryItem label="会場" value={exhibition.location} />
-              <SummaryItem label={hostLabel} value={owner?.display_name || owner?.name || ''} to={ownerBase} />
             </div>
           </div>
         </section>
 
-        <section style={{ marginTop: 64 }}>
-          <div className="ui-exhibition-artworks-head">
-            <div className="ui-section-label">作品</div>
-            {artworks.length > 0 && (
-              <div className="ui-exhibition-artworks-actions">
-                <GalleryLayoutToggle value={galleryLayout} onChange={setGalleryLayout} />
-                {viewableArtworks.length > 0 && (
-                  <button
-                    ref={gallery3dButtonRef}
-                    type="button"
-                    className="ui-immersive-launch"
-                    onClick={() => setViewMode('3d')}
-                  >
-                    <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M3 11.5 12 4l9 7.5" />
-                      <path d="M5.5 10v9h13v-9" />
-                      <path d="M9 19v-5.5h6V19" />
-                    </svg>
-                    <span>3D空間で巡る</span>
-                  </button>
-                )}
+        <section className="artoir-exh-works-section">
+          {artworks.length > 0 && (
+            <div className="artoir-works-control-bar">
+              <GalleryLayoutToggle value={galleryLayout} onChange={setGalleryLayout} />
+              <div className="artoir-sort-control" role="group" aria-label="並び順">
+                <button
+                  type="button"
+                  className={`artoir-sort-btn ${sortBy === 'order' ? 'is-active' : ''}`}
+                  onClick={() => setSortBy('order')}
+                >
+                  展示順
+                </button>
+                <button
+                  type="button"
+                  className={`artoir-sort-btn ${sortBy === 'creator' ? 'is-active' : ''}`}
+                  onClick={() => setSortBy('creator')}
+                >
+                  作家別
+                </button>
               </div>
-            )}
-          </div>
+            </div>
+          )}
+
           {artworks.length > 0 ? (
-            <ExhibitionArtworkGallery artworks={artworks} onOpenArtwork={openArtwork} layout={galleryLayout} />
+            <ExhibitionArtworkGallery
+              artworks={sortedArtworks}
+              onOpenArtwork={openArtwork}
+              layout={galleryLayout}
+            />
           ) : (
             <div className="ui-panel" style={{ textAlign: 'center', color: T.inkMuted, fontSize: 13 }}>
               作品がまだありません
             </div>
           )}
         </section>
-        {viewMode === '3d' && viewableArtworks.length > 0 && (
+
+        {is3D && viewableArtworks.length > 0 && (
           <Suspense fallback={null}>
             <Exhibition3DGalleryView
               artworks={viewableArtworks}
+              exhibitionTitle={exhibition.title}
+              spaceTheme={layoutConfig.spaceTheme}
+              customWalls={layoutConfig.hasCustomLayout ? layoutConfig.walls : null}
+              customPlacements={layoutConfig.hasCustomLayout ? layoutConfig.placements : null}
               onClose={close3DGallery}
               onOpenArtwork={openArtwork}
               hasOpenArtwork={Boolean(selectedArtwork)}
@@ -213,6 +264,7 @@ export default function ExhibitionPage() {
           initialArtwork={selectedArtwork}
           onArtworkChange={selectArtwork}
           onClose={closeArtwork}
+          backLabel="展覧会へ戻る"
         />
       )}
       <BottomNav active="top" />

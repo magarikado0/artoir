@@ -466,6 +466,13 @@ export default function DashExhibitionEdit() {
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           <button
             type="button"
+            onClick={() => exhibitionId && exhibitionId !== 'undefined' && navigate(`/studio/exhibition/${exhibitionId}/layout`)}
+            className="ui-pill-action"
+          >
+            搬入レイアウトを設計
+          </button>
+          <button
+            type="button"
             onClick={() => exhibitionId && exhibitionId !== 'undefined' && navigate(`${dashboardBase}/dashboard/exhibitions/${exhibitionId}/artworks`)}
             className="ui-pill-action"
           >

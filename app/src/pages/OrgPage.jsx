@@ -96,7 +96,7 @@ export default function OrgPage() {
 
         <div className="ui-section-label">展覧会</div>
 
-        <div className="ui-exhibition-list-grid">
+        <div className="artoir-catalog-grid">
           {exhibitions.map((exh) => (
             <ExhibitionListCard
               key={exh.id}

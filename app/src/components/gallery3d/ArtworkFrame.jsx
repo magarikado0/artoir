@@ -1,18 +1,58 @@
-import { useEffect, useRef, useState } from 'react'
-import { LinearFilter, LinearMipmapLinearFilter, SRGBColorSpace, Texture } from 'three'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { CanvasTexture, LinearFilter, LinearMipmapLinearFilter, SRGBColorSpace, Texture } from 'three'
 import { useCursor } from '@react-three/drei'
 import { getWallTextureHighResolutionUrl, getWallTextureUrl } from '../../lib/imageUrl'
+
+let sharedShadowTexture = null
+let sharedSpotWashTexture = null
+
+function getSoftShadowTexture() {
+  if (sharedShadowTexture) return sharedShadowTexture
+  const canvas = document.createElement('canvas')
+  canvas.width = 256
+  canvas.height = 256
+  const ctx = canvas.getContext('2d')
+  const grad = ctx.createRadialGradient(128, 134, 48, 128, 134, 124)
+  grad.addColorStop(0, 'rgba(18, 15, 12, 0.34)')
+  grad.addColorStop(0.65, 'rgba(18, 15, 12, 0.14)')
+  grad.addColorStop(1, 'rgba(18, 15, 12, 0)')
+  ctx.fillStyle = grad
+  ctx.fillRect(0, 0, 256, 256)
+  const tex = new CanvasTexture(canvas)
+  tex.needsUpdate = true
+  sharedShadowTexture = tex
+  return tex
+}
+
+function getSpotWashTexture() {
+  if (sharedSpotWashTexture) return sharedSpotWashTexture
+  const canvas = document.createElement('canvas')
+  canvas.width = 256
+  canvas.height = 384
+  const ctx = canvas.getContext('2d')
+  const grad = ctx.createRadialGradient(128, 86, 12, 128, 175, 165)
+  grad.addColorStop(0, 'rgba(255, 248, 234, 0.42)')
+  grad.addColorStop(0.48, 'rgba(255, 246, 228, 0.15)')
+  grad.addColorStop(1, 'rgba(255, 246, 228, 0)')
+  ctx.fillStyle = grad
+  ctx.fillRect(0, 0, 256, 384)
+  const tex = new CanvasTexture(canvas)
+  tex.needsUpdate = true
+  sharedSpotWashTexture = tex
+  return tex
+}
 
 export default function ArtworkFrame({
   frame,
   highQuality,
+  theme,
   onOpenArtwork,
   onAspectLoaded,
   onTextureError,
   onTextureReady,
   ignoreNextClickRef,
 }) {
-  const { artwork, imageWidth, imageHeight, position, rotation } = frame
+  const { artwork, imageWidth, imageHeight, depth = 0.024, position, rotation } = frame
   const [texture, setTexture] = useState(null)
   const [hovered, setHovered] = useState(false)
   const imageMaterialRef = useRef(null)
@@ -20,16 +60,15 @@ export default function ArtworkFrame({
   const retiredTexturesRef = useRef(new Set())
   useCursor(hovered)
 
+  const shadowTex = useMemo(() => getSoftShadowTexture(), [])
+  const spotWashTex = useMemo(() => getSpotWashTexture(), [])
+
   useEffect(() => {
     let cancelled = false
     const url = highQuality
       ? getWallTextureHighResolutionUrl(artwork.image_url)
       : getWallTextureUrl(artwork.image_url)
 
-    // 重要: three の TextureLoader は img の load 時点で GPU へアップロードするが、
-    // 2D グリッドが 36 枚を先にデコード中だと load がデコード完了前に発火し、
-    // 真っ白のまま GPU に上がって二度と更新されない(version=1 のまま固定)。
-    // img.decode() でピクセル確定を待ってから Texture を生成し、この競合を防ぐ。
     const img = new Image()
     img.crossOrigin = 'anonymous'
     img.decoding = 'async'
@@ -44,8 +83,6 @@ export default function ArtworkFrame({
         const nextTexture = new Texture(img)
         nextTexture.colorSpace = SRGBColorSpace
         nextTexture.anisotropy = 16
-        // 数千pxの元画像を遠距離で直接サンプリングすると細い文字線が欠落する。
-        // trilinear mipmapで縮小時の線を平均化し、拡大時は自動的に元解像度へ戻す。
         nextTexture.generateMipmaps = true
         nextTexture.minFilter = LinearMipmapLinearFilter
         nextTexture.magFilter = LinearFilter
@@ -53,8 +90,6 @@ export default function ArtworkFrame({
         const previousTexture = currentTextureRef.current
         if (previousTexture) retiredTexturesRef.current.add(previousTexture)
 
-        // 新TextureがGPUへ上がるまでは旧Textureを破棄しない。
-        // 視点移動時の低解像度→元画像切り替えで黒いフレームが出るのを防ぐ。
         nextTexture.onUpdate = () => {
           nextTexture.onUpdate = null
           retiredTexturesRef.current.forEach((retiredTexture) => retiredTexture.dispose())
@@ -68,7 +103,6 @@ export default function ArtworkFrame({
       .catch(() => {
         if (cancelled) return
         console.warn(`3D gallery: artwork texture failed to decode: ${url}`)
-        // 高画質版だけ失敗した場合は、表示中の低解像度版を維持する。
         if (!currentTextureRef.current) {
           setTexture(null)
           onTextureError?.(artwork.id)
@@ -91,13 +125,13 @@ export default function ArtworkFrame({
   useEffect(() => {
     const material = imageMaterialRef.current
     if (!material) return
-
-    // map の有無はシェーダー構成を変える。初回描画時は map=null なので、
-    // 画像設定後にマテリアルを再コンパイルしないと白一色のままになる。
     material.needsUpdate = true
   }, [texture])
 
-  const imageZ = 0.036
+  const frameDepth = Math.max(0.016, Math.min(0.05, depth))
+  const frameBorderColor = theme?.frameBorder || '#A99F90'
+  const spotOpacity = theme?.id === 'dark_gallery' ? 0.65 : theme?.id === 'white_cube' ? 0.25 : 0.36
+  const shadowOpacity = theme?.id === 'dark_gallery' ? 0.58 : 0.42
 
   return (
     <group
@@ -114,16 +148,37 @@ export default function ArtworkFrame({
         onOpenArtwork?.(artwork)
       }}
     >
-      {/* 見切り線: 白地の作品(書道など)が白いマットに溶けて
-          空の額に見えるのを防ぐため、画像領域の輪郭を細く示す */}
-      <mesh position={[0, 0, imageZ - 0.001]}>
-        <planeGeometry args={[imageWidth + 0.024, imageHeight + 0.024]} />
-        <meshBasicMaterial color="#b7b0a3" />
+      {/* 天井からの柔らかなスポットライト光輪（壁面ウォッシュ） */}
+      <mesh position={[0, imageHeight * 0.28, -0.008]}>
+        <planeGeometry args={[imageWidth * 1.95, imageHeight * 2.15]} />
+        <meshBasicMaterial
+          map={spotWashTex}
+          transparent
+          opacity={spotOpacity}
+          depthWrite={false}
+        />
       </mesh>
-      <mesh position={[0, 0, imageZ]}>
+
+      {/* 壁面へ落ちる微細なドロップシャドウ（壁からの浮き 1.5〜3cm の陰影） */}
+      <mesh position={[0.012, -0.022, -0.004]}>
+        <planeGeometry args={[imageWidth + 0.14, imageHeight + 0.14]} />
+        <meshBasicMaterial
+          map={shadowTex}
+          transparent
+          opacity={shadowOpacity}
+          depthWrite={false}
+        />
+      </mesh>
+
+      {/* 額装・キャンバス側面（厚み表現） */}
+      <mesh position={[0, 0, frameDepth / 2]}>
+        <boxGeometry args={[imageWidth + 0.018, imageHeight + 0.018, frameDepth]} />
+        <meshStandardMaterial color={frameBorderColor} roughness={0.85} metalness={0.04} />
+      </mesh>
+
+      {/* 作品本体 */}
+      <mesh position={[0, 0, frameDepth + 0.002]}>
         <planeGeometry args={[imageWidth, imageHeight]} />
-        {/* 単一のマテリアル要素を維持する。条件分岐で要素を差し替えると
-            R3F が除去された color を黒にリセットし、map があっても真っ黒になる */}
         <meshBasicMaterial
           ref={imageMaterialRef}
           map={texture || null}
